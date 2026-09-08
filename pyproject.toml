@@ -19,6 +19,7 @@ dependencies = [
     "pydantic>=2.6.0",
     "tqdm>=4.66.0",
     "textual>=8.2.8",
+    "pydantic-ai>=2.41.0",
 ]
 
 [project.optional-dependencies]
@@ -27,6 +28,15 @@ dev = [
     "pytest-asyncio>=0.23.0",
     "ruff>=0.3.0",
     "pyright>=1.1.400",
+]
+analytics = [
+    "marimo>=0.8.0",
+    "altair>=5.3.0",
+    "polars>=0.20.0",
+    "pandas>=2.2.0",
+    "vega-datasets>=0.9.0",
+    "vl-convert-python>=1.3.0",
+    "pyarrow>=15.0.0",
 ]
 
 [project.scripts]
