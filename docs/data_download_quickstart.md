@@ -52,7 +52,10 @@ index and aux files needed to analyse them. Files already on disk are skipped un
 
 Useful options:
 
-- `--count N` (`-n`): fetch only the first N pointing ScWs of each revolution.
+- `--count N` (`-n`): fetch only the first N selected ScWs of each revolution.
+- `--scw-types pointing,slew,engineering` (or `all`): also fetch slew and engineering ScWs.
+  The default is `pointing`. The type is the last digit of the ScW ID: `0` pointing, `1` slew,
+  `2` engineering.
 - `--dry-run`: show what would be fetched without downloading anything.
 - `--yes` (`-y`): skip the confirmation prompt, for scripted runs.
 
