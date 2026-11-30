@@ -150,6 +150,47 @@ def test_download_revolution_applies_count_after_pointing_filter(monkeypatch):
     assert calls["kwargs"]["dry_run"] is True
 
 
+@pytest.mark.parametrize(
+    ("extra_args", "expected"),
+    [
+        ([], ["006000010010", "006000010020"]),
+        (["--scw-types", "slew"], ["006000010031"]),
+        (["--scw-types", "slew,engineering"], ["006000010031", "006000020012"]),
+        (
+            ["--scw-types", "all"],
+            ["006000010010", "006000010020", "006000010031", "006000020012"],
+        ),
+        (["--scw-types", "all", "--count", "3"], ["006000010010", "006000010020", "006000010031"]),
+    ],
+)
+def test_download_revolution_scw_types(monkeypatch, extra_args, expected):
+    async def fake_list_remote_scws(client, rev_id, *args, **kwargs):
+        return ["006000010010", "006000010020", "006000010031", "006000020012"]
+
+    calls = {}
+
+    async def fake_run_data_download(client, dest_base, scw_ids, **kwargs):
+        calls["scw_ids"] = scw_ids
+
+    monkeypatch.setattr(data_mgr, "async_list_remote_scws", fake_list_remote_scws)
+    monkeypatch.setattr(data_mgr, "_run_data_download", fake_run_data_download)
+
+    result = runner.invoke(
+        app, ["data", "download", "revolution", "0060", "--dry-run", *extra_args]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert calls["scw_ids"] == expected
+
+
+def test_download_revolution_rejects_unknown_scw_type():
+    result = runner.invoke(
+        app, ["data", "download", "revolution", "0060", "--scw-types", "staring", "--dry-run"]
+    )
+    assert result.exit_code == 1
+    assert "unknown ScW type" in result.output
+
+
 def test_download_revolution_explicit_range_bypasses_pointing_filter(monkeypatch):
     async def fake_list_remote_scws(client, rev_id, *args, **kwargs):
         return ["006000010010", "006000010021", "006000020010"]

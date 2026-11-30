@@ -1,16 +1,52 @@
 """Tests for the shared ScW pointing-selection helper (used by both local and remote resolution)."""
 
+import pytest
+
+from integral.core.scw import filter_scws_by_type, parse_scw_types, scw_type
 from integral_cli.scw_utils import filter_pointing_scws
 
 
 def test_filters_to_pointing_scws():
-    ids = ["006000010010", "006000010021", "006000020010", "006000020021"]
+    ids = ["006000010010", "006000010021", "006000020010", "006000020022"]
     assert filter_pointing_scws(ids, "0060") == ["006000010010", "006000020010"]
 
 
+def test_keeps_every_subdivision_of_a_pointing():
+    ids = ["006000010010", "006000010020", "006000010030", "006000010041"]
+    assert filter_pointing_scws(ids, "0060") == ["006000010010", "006000010020", "006000010030"]
+
+
 def test_falls_back_to_all_ids_when_none_are_pointing_scws():
-    ids = ["006000010020", "006000020030"]
+    ids = ["006000010021", "006000020012"]
     assert filter_pointing_scws(ids, "0060") == sorted(ids)
+
+
+def test_filter_scws_by_type_selects_requested_types_without_fallback():
+    ids = ["006000010010", "006000010021", "006000020012", "007000010021"]
+    assert filter_scws_by_type(ids, "0060", ("slew",)) == ["006000010021"]
+    assert filter_scws_by_type(ids, "0060", ("slew", "engineering")) == [
+        "006000010021",
+        "006000020012",
+    ]
+    assert filter_scws_by_type(["006000010010"], "0060", ("slew",)) == []
+
+
+def test_parse_scw_types():
+    assert parse_scw_types("pointing") == ("pointing",)
+    assert parse_scw_types("Slew, pointing") == ("pointing", "slew")
+    assert parse_scw_types("all") == ("pointing", "slew", "engineering")
+    for bad in ["", "pointing,staring"]:
+        with pytest.raises(ValueError):
+            parse_scw_types(bad)
+
+
+def test_scw_type():
+    assert [scw_type(s) for s in ["006000010010", "006000010021", "006000010012"]] == [
+        "pointing",
+        "slew",
+        "engineering",
+    ]
+    assert scw_type("006000010019") == "unknown"
 
 
 def test_ignores_ids_from_other_revolutions():

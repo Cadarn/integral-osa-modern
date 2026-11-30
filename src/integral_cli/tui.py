@@ -38,6 +38,7 @@ from textual.widgets import (
     TabPane,
 )
 
+from integral.core.scw import scw_type
 from integral_cli.config import config
 
 
@@ -697,10 +698,7 @@ class IntegralTUI(App):
                     for item in sorted(rev_dir.iterdir()):
                         if item.is_dir() and item.name.startswith(rev_id):
                             raw_id = item.name.split(".")[0]
-                            is_pointing = raw_id.endswith("0010")
-                            label = (
-                                f"Rev {rev_id} | {raw_id} ({'Pointing' if is_pointing else 'Slew'})"
-                            )
+                            label = f"Rev {rev_id} | {raw_id} ({scw_type(raw_id).capitalize()})"
                             if (label, raw_id) not in scw_options:
                                 scw_options.append((label, raw_id))
 

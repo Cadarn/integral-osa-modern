@@ -63,12 +63,12 @@ def test_file_path_skips_blank_lines_and_comments(tmp_path: Path):
 def test_revolution_spec_selects_pointing_scws(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     scw_dir = tmp_path / "scw" / "0060"
     scw_dir.mkdir(parents=True)
-    for scw_id in ["006000010010", "006000020010", "006000030030"]:
+    for scw_id in ["006000010010", "006000010020", "006000010031", "006000020012"]:
         (scw_dir / f"{scw_id}.001").mkdir()
     monkeypatch.setenv("REP_BASE_PROD", str(tmp_path))
 
-    # Only the two ScWs ending in "0010" are pointing ScWs and should be selected.
-    assert _resolve_scw_ids("rev:0060") == ["006000010010", "006000020010"]
+    # Pointing ScWs have type flag 0 (last digit); every subdivision of a pointing is selected.
+    assert _resolve_scw_ids("rev:0060") == ["006000010010", "006000010020"]
 
 
 def test_revolution_spec_respects_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -86,12 +86,12 @@ def test_revolution_spec_falls_back_when_no_pointing_scws(
 ):
     scw_dir = tmp_path / "scw" / "0060"
     scw_dir.mkdir(parents=True)
-    # None of these end in "0010", so the fallback (any directory with a long enough name) applies.
-    for scw_id in ["006000010020", "006000020030"]:
+    # No pointing ScWs (type flag 0), so the fallback (any directory with a long enough name) applies.
+    for scw_id in ["006000010021", "006000020012"]:
         (scw_dir / f"{scw_id}.001").mkdir()
     monkeypatch.setenv("REP_BASE_PROD", str(tmp_path))
 
-    assert _resolve_scw_ids("rev:0060") == ["006000010020", "006000020030"]
+    assert _resolve_scw_ids("rev:0060") == ["006000010021", "006000020012"]
 
 
 def test_revolution_spec_missing_directory_exits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

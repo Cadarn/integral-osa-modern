@@ -1,14 +1,48 @@
 from pathlib import Path
 
+# The 12th digit of a ScW ID (RRRRPPPPSSSF) is the window type flag.
+SCW_TYPE_FLAGS: dict[str, str] = {"pointing": "0", "slew": "1", "engineering": "2"}
+_SCW_TYPE_NAMES = {flag: name for name, flag in SCW_TYPE_FLAGS.items()}
+
+
+def scw_type(scw_id: str) -> str:
+    """Name the type of a ScW ('pointing', 'slew', 'engineering') from its ID, else 'unknown'."""
+    return _SCW_TYPE_NAMES.get(scw_id[11:12], "unknown")
+
+
+def parse_scw_types(spec: str) -> tuple[str, ...]:
+    """Parse a comma-separated ScW type list ('pointing,slew', or 'all') into type names.
+
+    Raises ValueError on an empty spec or an unknown type name.
+    """
+    names = [part.strip().lower() for part in spec.split(",") if part.strip()]
+    if not names:
+        raise ValueError("no ScW types given")
+    if "all" in names:
+        return tuple(SCW_TYPE_FLAGS)
+    unknown = sorted(set(names) - set(SCW_TYPE_FLAGS))
+    if unknown:
+        raise ValueError(
+            f"unknown ScW type(s): {', '.join(unknown)} "
+            f"(choose from {', '.join(SCW_TYPE_FLAGS)}, or 'all')"
+        )
+    return tuple(name for name in SCW_TYPE_FLAGS if name in names)
+
+
+def filter_scws_by_type(scw_ids: list[str], rev_id: str, types: tuple[str, ...]) -> list[str]:
+    """Select a revolution's ScWs of the given types (see SCW_TYPE_FLAGS), sorted by ID."""
+    flags = {SCW_TYPE_FLAGS[t] for t in types}
+    return sorted(s for s in scw_ids if len(s) == 12 and s.startswith(rev_id) and s[11] in flags)
+
 
 def filter_pointing_scws(scw_ids: list[str], rev_id: str) -> list[str]:
-    """Select pointing ScWs (IDs ending '0010') for a revolution, falling back to all IDs.
+    """Select every pointing ScW (type flag 0) of a revolution, falling back to all IDs.
 
-    Mirrors the convention used throughout this project: a revolution's ScWs are mostly
-    "pointing" observations (ending in 0010) interleaved with slews/other IDs; when no
-    ScW ends in 0010 (unusual, but seen on some revolutions), fall back to every ID.
+    A ScW ID is RRRRPPPPSSSF: pointings have F=0, slews F=1 and engineering windows F=2. All
+    subdivisions (SSS) of a pointing are kept. When a revolution has no pointing ScWs at all,
+    fall back to every ID.
     """
-    pointing = sorted(s for s in scw_ids if s.startswith(rev_id) and s.endswith("0010"))
+    pointing = filter_scws_by_type(scw_ids, rev_id, ("pointing",))
     if pointing:
         return pointing
     return sorted(s for s in scw_ids if len(s) >= 12)
