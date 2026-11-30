@@ -73,7 +73,7 @@ This command also fetches the reference catalogs (`cat/hec`, `cat/omc`) and the 
 ## 2. Download several revolutions
 
 The `revolution` subcommand accepts a single revolution, a range, or a comma-separated list.
-For each revolution, it downloads the pointing ScWs (IDs ending in `0010`), the revolution's
+For each revolution, it downloads the pointing ScWs (IDs ending in `0`), the revolution's
 `aux/adp/<rev>.001/` attitude and orbit files, and the `scw/<rev>/rev.001/` context tree.
 `og_create` needs all of these. Everything goes into one run with one timing summary.
 
@@ -93,7 +93,8 @@ Useful options:
 | Option | Effect |
 | --- | --- |
 | `--count N` / `-n N` | Download only the first N pointing ScWs of each revolution (leave it out to get all of them). |
-| `--from <scwid> --to <scwid>` | Download an explicit ID range (single revolution only). This also includes non-pointing ScWs. |
+| `--scw-types <list>` | ScW types to download: any of `pointing`, `slew`, `engineering`, comma-separated, or `all` (default: `pointing`). |
+| `--from <scwid> --to <scwid>` | Download an explicit ID range (single revolution only). This takes every ScW in the range, whatever `--scw-types` says. |
 | `--dry-run` | List the files that would be downloaded without downloading them. |
 | `--mirror heasarc\|s3\|isla\|<url>` / `-m` | Choose the data source (default: the configured `archive_mirror`, normally `heasarc`). |
 | `-j N` / `--concurrency N` | Number of parallel HTTP/2 streams (default 16). ISLA is capped at 4 parallel ScW requests. |
