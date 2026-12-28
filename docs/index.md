@@ -18,7 +18,7 @@ the OSA manuals: the science programs, their parameters and their products are t
 
 | Instrument | OSA program | Native build | Main caution |
 | --- | --- | --- | --- |
-| IBIS | `ibis_science_analysis` | Yes | Spectra need HEASoft, which our images do not contain. See [Spectra and light curves](tutorials/ibis.md#spectra-and-light-curves) |
+| IBIS | `ibis_science_analysis` | Yes | None known |
 | JEM-X | `jemx_science_analysis` | Yes | Bands are rounded to [detector channels](tutorials/jemx.md#energy-bands) |
 | OMC | `omc_science_analysis` | Yes | None known |
 | SPI | `spi_science_analysis` | Yes, without `spimodfit` | See [what is not available](tutorials/spi.md#not-available) |

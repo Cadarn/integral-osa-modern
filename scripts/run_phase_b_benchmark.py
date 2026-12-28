@@ -49,11 +49,17 @@ OUTPUT_BASE = PROJECT_ROOT / "benchmark_runs" / "osa11.2"
 #   arm64, x86 : same upstream source, patches and compiler (docker/Dockerfile.native-arm64)
 #   x86-isdc   : unmodified binaries published by ISDC
 VARIANT_IMAGES = {
-    "arm64": "cadarn/osa:11.2-src2-arm64",
-    "x86": "cadarn/osa:11.2-src2-amd64",
+    "arm64": "cadarn/osa:11.2-src4-arm64",
+    "x86": "cadarn/osa:11.2-src4-amd64",
     "x86-isdc": "integralsw/osa:11.2-2-g667521a3-20220403-190332-refcat-43.0-OSA11.0-67-g3ba5a1d",
 }
 VERSIONED_TOOLS = ("ibis_science_analysis", "ibis_isgr_energy", "ii_shadow_build", "ii_skyimage")
+
+
+def docker_version() -> str:
+    """Return the Docker engine version, which can affect timings."""
+    cmd = ["docker", "version", "--format", "{{.Server.Version}}"]
+    return subprocess.check_output(cmd, text=True).strip()
 
 
 def image_identity(image: str) -> dict[str, Any]:
@@ -533,6 +539,7 @@ def run(
                 "arch_label": arch_label,
                 "image": image,
                 "image_identity": image_identity(image),
+                "docker_version": docker_version(),
                 "runs": runs,
                 "timings": timings,
                 "mean_seconds": float(np.mean(timings)) if timings else 0.0,

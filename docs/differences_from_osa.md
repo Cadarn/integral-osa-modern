@@ -16,10 +16,8 @@ Dockerfile or earlier project documents. This page is the correct one.
 | [`-fmax-stack-var-size=32768`](#fmax-stack-var-size) | **Possibly, for the same reason** | No with/without comparison |
 | [Other compiler settings](#other-compiler-settings) | Small rounding differences possible | Comparison pending |
 | [Unset pointers, IBIS imaging](#patch-8-unset-pointers-in-ibis-imaging) | Prevents crashes. Not expected to change good results | Yes |
-| [Unset pointers and arrays, other tools](#more-unset-pointers) | As above | Imaging run passed. **Spectra and light curves still being tested** |
+| [Unset pointers and arrays, other tools](#more-unset-pointers) | As above | Yes: images, spectra and light curves on four science windows |
 | [`FilterImage` limits](#filterimage-limits) | No, with the default settings | By reading the source |
-| [`ActiveScwArray`](#activescwarray) | **Yes, but only in a private mode that is off by default** | No |
-| [`Status` reset](#status-reset) | No: the original already does this | By reading the source |
 | [JEM-X calibration version](#calibration-index-edits) | **Yes, for JEM-X** | Documented, not measured |
 
 "Comparison pending" means that it depends on the [matched OSA 11.2 runs](reproducing_the_paper.md), which are not
@@ -133,40 +131,6 @@ fix, including `cadarn/osa:11-native-arm64` from September 2026, still contain t
 
 ### Changes to `ii_skyimage` behaviour
 
-#### `ActiveScwArray = 1` commented out { #activescwarray }
-
-**What it does.** `ii_skyimage` has a private option, `OneScwMode`, that processes only some of the science windows. At
-the mosaic step, the original then marks *every* window as good, so that all are added. Its own comment warns that
-"some problems in Scw may not be detected". With our edit, only windows that were opened and checked are added.
-
-**Effect on science.** None in a normal run: `OneScwMode` is 0 by default, so the line is never reached. If you
-turn the option on through the program's hidden parameter file, our mosaic contains only the selected windows,
-and standard OSA's contains all of them.
-
-**Why.** It was added while investigating a mosaic crash. Because normal runs never reach the line, it cannot have
-fixed that crash.
-
-**Evidence.** Source reading only. We have not run the private mode.
-
-**Undo.** Remove `s/ActiveScwArray = 1/!ActiveScwArray = 1/g`. We recommend doing so in a future version, to match
-standard OSA.
-
-#### `Status` reset after a bad window { #status-reset }
-
-**What it does.** If a window's image cannot be read, `ii_skyimage` logs "Will not be treated" and leaves the window
-out of the mosaic. Our edit then sets `Status` to `ISDC_OK`, so that the run continues.
-
-**Effect on science.** None. The logging routine already sets `Status` to the value it is given, here 0, which is
-`ISDC_OK`. Our line repeats it. The skipping itself is standard OSA behaviour.
-
-**Take care with both versions.** A run can finish normally with fewer windows than you asked for. Search the log
-for "Uncorrect Scw". The mosaic's exposure leaves out the skipped window, but some header totals, such as `TELAPSE`,
-still include it.
-
-**Evidence.** Source reading of `MESSAGE` in `ii_skyimage_use.f90`.
-
-**Undo.** Remove the `sed` command that adds `Status = ISDC_OK`. Nothing should change.
-
 #### `FilterImage` limits { #filterimage-limits }
 
 **What it does.** Six tests in `ii_skyimage_atti.f90` read the array `FilterImage` at a calculated position. We
@@ -199,10 +163,9 @@ heap by default. The change only saves memory.
 
 ## Patch 10: more unset pointers and arrays { #more-unset-pointers }
 
-!!! warning "Spectra and light curves are still being tested"
-    A full IBIS imaging run on the four Crab windows now finishes without a crash on both ARM64 and x86_64. It uses
-    `ii_pif` and `gti_attitude`. The ARM64 mosaics and source lists are bitwise identical to those made before these fixes.
-    That run does not use `ii_lc_extract` or `ii_spectra_extract`. Treat IBIS spectra and light curves with extra care.
+**Evidence.** A full IBIS run on four Crab windows, from raw data to light curves, finishes without a crash on ARM64 and
+x86_64 and uses all four programs. The ARM64 mosaics and source lists are bitwise identical to those made before these
+fixes. Spectra and light curves agree with the official build to within 1% of the statistical error.
 
 | Program | What we now set at the start |
 | --- | --- |
@@ -248,7 +211,40 @@ programs, and ISDC's 11.2 image has 213. Missing are the programs that need ROOT
 `isdc_init_env.sh`, `isdc_setup_env.sh`, `isdcroot`, `memprobe`, `mimosa`, `minitoy`, `param_gui`, `spiaddobs`,
 `spimodfit`
 
-The image does not contain HEASoft. The FFTW version may cause small rounding differences in SPI results.
+The image contains only the parts of HEASoft 6.37.1 that OSA needs to [rebin the ISGRI response](#heasoft). The FFTW version may cause small rounding differences in SPI results.
+
+## HEASoft and the ISGRI response { #heasoft }
+
+For IBIS spectra, OSA rebins the response file with HEASoft. It tries `rbnrmf` first, then its own steps with `ftrbnrmf`.
+
+**Problem with new HEASoft versions.** The `rbnrmf` in HEASoft 6.37.1 writes the rebinned response to extensions named
+`MATRIX` and `EBOUNDS`. It leaves the original 256-channel tables under the ISDC names, `ISGR-RMF.-RSP` and
+`ISGR-EBDS-MOD`. A program that uses the ISDC names then reads the wrong response, without an error.
+
+**What we do.** The image leaves out `rbnrmf`, so OSA uses its `ftrbnrmf` steps. These put the rebinned tables under the
+ISDC names, as the official image does. OSA's log therefore shows "unable to use rbnrmf", which is expected. OSA also
+calls `fparkey`, which we replace with a short script that uses HEASoft's `fthedit`.
+
+**Evidence.** On four Crab science windows, the rebinned response matches the one from the official image to 2 parts in
+10 million, with the same channel energies. The two tables are stored in the opposite order.
+
+If you use standard OSA with a recent HEASoft, check your `*_rbn.fits` files for these extra extensions.
+
+## A fault in every build: do not share a writable archive { #shared-archive }
+
+OSA adds link keywords (`GRPIDn`, `GRPLCn`) to the headers of its input files whenever it can write to them. If another
+run reads a file at that moment, `gti_attitude` can crash with "Segmentation fault" or "double free".
+
+We tested one ARM64 `gti_attitude` call repeatedly on the same data:
+
+| Archive | Calls | Failures |
+| --- | --- | --- |
+| Nothing writing to it | 532 | 0 |
+| Another process writing to it | 975 | 691 |
+
+ISDC's official x86_64 build and our x86_64 build also failed while another run was writing. We have not changed this
+behaviour. **Mount the archive read-only**, as `integral analyse` and all scripts in this project do. This also keeps your
+files unchanged: only headers are affected, not data, but the links build up with every run.
 
 ## OSA 11.3
 

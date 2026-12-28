@@ -48,6 +48,10 @@ The run ends at `IMA2`, which makes the mosaic. It uses ISGRI only. Add `--picsi
 Before it starts, the tool drops ScWs that have no usable `isgri_events.fits`. The OSA log is
 copied to `work/obs/three_revs/three_revs_run.log`.
 
+!!! warning "Running several jobs at once"
+    If you run OSA yourself, [mount the archive read-only](../differences_from_osa.md#shared-archive). Otherwise, parallel
+    runs can crash each other. `integral analyse` already does this.
+
 ## 4. Look at the results
 
 ```bash
@@ -62,9 +66,8 @@ Use `--end-level SPE` or `--end-level LCR`.
 `--time-step` sets the light-curve bin (`ILCR_delta_t`), from 0.1 to 10000 s. The default is 100 s, as in OSA.
 `--bands` does not change the light-curve bands. OSA has separate `ILCR_*` parameters for those.
 
-!!! danger "Spectra need HEASoft"
-    OSA calls the HEASoft program `rbnrmf` to rebin the ISGRI response. Our images do not contain HEASoft, so `SPE` and
-    later levels stop after the first spectrum.
+The image contains the HEASoft program that OSA needs to rebin the ISGRI response. In a full run on four Crab science
+windows, ARM64 spectra and light curves agreed with the official build to within 1% of the statistical error.
 
-With a stand-in response file, the extraction programs ran on four Crab science windows. ARM64 spectra and light curves
-agreed with the official build to within 1% of the statistical error. That tests the extraction, not a complete run.
+!!! note "\"unable to use rbnrmf\" in the log"
+    This message is expected. OSA then uses another program. See [HEASoft](../differences_from_osa.md#heasoft).

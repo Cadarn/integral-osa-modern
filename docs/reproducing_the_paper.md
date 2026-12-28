@@ -34,8 +34,8 @@ All three variants are OSA 11.2:
 Use the names that the scripts expect:
 
 ```bash
-docker build --platform linux/arm64 -t cadarn/osa:11.2-src2-arm64 -f docker/Dockerfile.native-arm64 .
-docker build --platform linux/amd64 -t cadarn/osa:11.2-src2-amd64 -f docker/Dockerfile.native-arm64 .
+docker build --platform linux/arm64 -t cadarn/osa:11.2-src4-arm64 -f docker/Dockerfile.native-arm64 .
+docker build --platform linux/amd64 -t cadarn/osa:11.2-src4-amd64 -f docker/Dockerfile.native-arm64 .
 docker pull --platform linux/amd64 \
   integralsw/osa:11.2-2-g667521a3-20220403-190332-refcat-43.0-OSA11.0-67-g3ba5a1d
 ```

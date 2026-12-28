@@ -22,9 +22,9 @@ import typer
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from run_phase_b_benchmark import VARIANT_IMAGES, image_identity, timing_checks
+from run_phase_b_benchmark import VARIANT_IMAGES, docker_version, image_identity, timing_checks
 
-TEST_DATA = ROOT.parent / "integral_test_data"
+TEST_DATA = Path(os.environ.get("OSA_TEST_DATA", Path.home() / "science" / "integral_test_data"))
 # Unmodified archive files and the unedited ic_master_file.fits. Set OSA_ARCHIVE to use another copy.
 ARCHIVE = Path(
     os.environ.get("OSA_ARCHIVE", Path.home() / "science" / "integral_data_archive_clean11.2")
@@ -87,6 +87,7 @@ def main(
                     "finished": datetime.now(timezone.utc).isoformat(),
                     "image": image,
                     "image_identity": image_identity(image),
+                    "docker_version": docker_version(),
                     "tool_versions": {t: v for t, v in versions.items() if v},
                     "ic_master_sha256": master_sha,
                 }

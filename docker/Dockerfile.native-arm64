@@ -120,10 +120,6 @@ RUN sed -i '/procName = '\''CleanStaInit'\''/a \ \ nullify(distance, pomx, pomy,
         /src/osa/analysis-sw/ibis/ii_skyimage/ii_skyimage_declean.f90 && \
     sed -i '/iw = 0/a \ \ nullify(filter, snr)' \
         /src/osa/analysis-sw/ibis/ii_skyimage/ii_skyimage_deconlib.f90 && \
-    sed -i 's/ActiveScwArray = 1/!ActiveScwArray = 1/g' \
-        /src/osa/analysis-sw/ibis/ii_skyimage/ii_skyimage_control.f90 && \
-    sed -i '/call message(procname,'\'' Will not be treated'\'',0,Status)/a \ \ \ \ \ \ \ \ \ \ \ \ \ \ \ \ \ \ \ \ \ Status = ISDC_OK' \
-        /src/osa/analysis-sw/ibis/ii_skyimage/ii_skyimage_control.f90 && \
     sed -i 's/Real(KIND=4)  ,dimension(idim2,jdim2) :: filltab/Real(KIND=4) :: filltab/g' \
         /src/osa/analysis-sw/ibis/ii_skyimage/ii_skyimage_atti.f90 && \
     python3 -c "import re; p='/src/osa/analysis-sw/ibis/ii_skyimage/ii_skyimage_atti.f90'; s=open(p).read(); rep='''If(((is==0).and.(i<=size(FilterImage,1)).and.(j<=size(FilterImage,2)).and.&\n                 (FilterImage(min(i,size(FilterImage,1)),min(j,size(FilterImage,2))))).or.&\n                ((is==1).and.(in<=size(FilterImage,1)).and.(jn<=size(FilterImage,2)).and.&\n                 (FilterImage(min(in,size(FilterImage,1)),min(jn,size(FilterImage,2))))))then'''; pat=re.compile(r'If\(\(\(is==0\)\.and\.\(FilterImage\(i,j\)\)\)\.or\.\s*&\s*\(\(is==1\)\.and\.\(FilterImage\(in,jn\)\)\)\)then', re.I); count=len(pat.findall(s)); s=pat.sub(rep, s); open(p,'w').write(s); print(f'Successfully patched {count} FilterImage bounds occurrences in ii_skyimage_atti.f90'); assert count==6"
@@ -264,6 +260,33 @@ RUN test -x /opt/osa/bin/ibis_science_analysis && \
     ls -lh /opt/osa/bin/ibis_science_analysis /opt/osa/bin/jemx_science_analysis /opt/osa/bin/omc_science_analysis /opt/osa/bin/spi_science_analysis
 
 # ════════════════════════════════════════════════════════════════════════════
+# HEASoft: only the parts that provide ftrbnrmf, which OSA calls for IBIS spectra
+# ════════════════════════════════════════════════════════════════════════════
+FROM scratch AS heasoft-src
+ADD --checksum=sha256:e9877b4933743ad2f53328b4034e25694431bbcb6016f50b0328bbfa84a25662 \
+    https://heasarc.gsfc.nasa.gov/FTP/software/lheasoft/release/heasoft-6.37.1src.tar.gz \
+    /src.tar.gz
+
+FROM ubuntu:22.04 AS heasoft
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    make gcc g++ gfortran cmake file perl libperl-dev python3 python3-dev python3-setuptools \
+    python3-numpy libreadline-dev libncurses-dev libcurl4-gnutls-dev zlib1g-dev \
+    liblapack-dev libblas-dev xorg-dev \
+    && rm -rf /var/lib/apt/lists/*
+RUN --mount=type=bind,from=heasoft-src,source=/src.tar.gz,target=/tmp/src.tar.gz \
+    mkdir /src && tar -xzf /tmp/src.tar.gz -C /src --strip-components=1 \
+        heasoft-6.37.1/BUILD_DIR heasoft-6.37.1/heacore heasoft-6.37.1/heatools \
+        heasoft-6.37.1/heasptools heasoft-6.37.1/licenses && \
+    cd /src/BUILD_DIR && \
+    CC=gcc CXX=g++ FC=gfortran PERL=/usr/bin/perl PYTHON=/usr/bin/python3 ./configure \
+        --prefix=/opt/heasoft --with-components="heacore heatools heasptools" --disable-x && \
+    make && rm -rf /src/heacore/heasoftpy && make install && \
+    cp -r /src/licenses /opt/heasoft/ && \
+    ln -s "$(cd /opt/heasoft && ls -d *-linux-gnu*)" /opt/heasoft/current && \
+    test -x /opt/heasoft/current/bin/rbnrmf
+
+# ════════════════════════════════════════════════════════════════════════════
 # Runtime stage: minimal Ubuntu 22.04 + uv + Python venv
 # ════════════════════════════════════════════════════════════════════════════
 FROM ubuntu:22.04 AS runtime
@@ -280,6 +303,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libfftw3-bin \
     libfftw3-double3 \
     libfftw3-single3 \
+    liblapack3 \
+    libcurl3-gnutls \
+    perl \
     ca-certificates \
     curl \
     wget \
@@ -288,6 +314,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 
 COPY --from=builder /opt/osa /opt/osa
+
+COPY --from=heasoft /opt/heasoft /opt/heasoft
+COPY docker/heasoft-tool /opt/osa/bin/ftversion
+COPY docker/heasoft-tool /opt/osa/bin/ftrbnrmf
+COPY docker/heasoft-tool /opt/osa/bin/fthedit
+COPY docker/fparkey /opt/osa/bin/fparkey
+# Leave rbnrmf out. The one in new HEASoft keeps the original response under the ISDC extension
+# names and puts the rebinned one elsewhere. Without it, OSA uses its own ftrbnrmf steps, which
+# put the rebinned response where the official build has it.
+RUN test -x /opt/heasoft/current/bin/ftrbnrmf && ! command -v rbnrmf
 
 WORKDIR /build-python
 COPY pyproject.toml uv.lock* ./
