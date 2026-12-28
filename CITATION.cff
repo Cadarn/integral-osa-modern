@@ -1,0 +1,34 @@
+cff-version: 1.2.0
+message: >-
+  If you use this software, please cite it, the original OSA paper listed under
+  references, and the papers for the INTEGRAL mission and instruments you used.
+title: integral-osa-modern
+abstract: >-
+  A native ARM64 build of the INTEGRAL Off-line Scientific Analysis software
+  (OSA 11.2) and a command line tool to download INTEGRAL data and run the
+  IBIS, JEM-X, OMC and SPI pipelines.
+type: software
+authors:
+  - family-names: Hill
+    given-names: Adam
+version: 0.1.0
+license: MIT
+repository-code: https://github.com/Cadarn/integral-osa-modern
+keywords:
+  - INTEGRAL
+  - gamma-ray astronomy
+  - data reduction
+  - ARM64
+references:
+  - type: article
+    title: The INTEGRAL Science Data Centre (ISDC)
+    authors:
+      - family-names: Courvoisier
+        given-names: T. J.-L.
+      - name: et al.
+    journal: Astronomy & Astrophysics
+    volume: 411
+    start: L53
+    end: L57
+    year: 2003
+    doi: 10.1051/0004-6361:20031172
