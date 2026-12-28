@@ -7,6 +7,7 @@ import pytest
 from typer.testing import CliRunner
 
 from integral.cli.main import app
+from integral.core.docker import ContainerCalibration
 from integral.instruments import analysis
 
 runner = CliRunner()
@@ -39,6 +40,9 @@ class Container:
 @pytest.fixture
 def container(monkeypatch):
     fake = Container()
+    monkeypatch.setattr(
+        analysis, "container_calibration", lambda image: ContainerCalibration(), raising=False
+    )
     monkeypatch.setattr(analysis, "run_container", fake)
     return fake
 
@@ -239,3 +243,28 @@ def test_omc_offers_ima2(tmp_path, archive, container):
     assert "IMA2" in help_text
     assert analyse(tmp_path, "omc", "--end-level", "ima2").exit_code == 0
     assert container.param("endLevel") == "IMA2"
+
+
+@pytest.mark.parametrize("instrument", INSTRUMENTS)
+def test_packaged_images_use_their_own_calibration(
+    tmp_path, archive, container, monkeypatch, instrument
+):
+    (archive / "idx" / "ic" / "ic_master_file.fits").unlink()  # no local calibration needed
+    monkeypatch.setattr(
+        analysis, "container_calibration", lambda image: ContainerCalibration("ic202505")
+    )
+    result = analyse(tmp_path, instrument)
+    assert result.exit_code == 0, result.output
+    assert "ic202505" in result.output
+    command = container.commands[-1]
+    assert container.param("IC_Group") == "/opt/osa/caldb/idx/ic/ic_master_file.fits[1]"
+    for local in ("/data/idx", "/data/ic", "/data/cat"):
+        assert local not in command
+
+
+@pytest.mark.parametrize("instrument", INSTRUMENTS)
+def test_missing_local_calibration_stops_before_deleting(tmp_path, archive, container, instrument):
+    old = old_results(tmp_path, instrument)
+    (archive / "idx" / "ic" / "ic_master_file.fits").unlink()
+    assert analyse(tmp_path, instrument).exit_code == 1
+    assert old.exists()

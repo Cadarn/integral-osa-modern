@@ -15,7 +15,7 @@ from rich.panel import Panel
 from rich.prompt import Confirm, Prompt
 
 from integral.core.config import config
-from integral.core.docker import run_container
+from integral.core.docker import ContainerCalibration, container_calibration, run_container
 from integral.core.scw import validate_scws_have_data
 from integral.instruments.common import (
     IBIS_DEFAULT_TIME_STEP,
@@ -143,7 +143,20 @@ def _confirm_and_prepare(
     (workdir / "scw.list").write_text("\n".join(names) + "\n")
 
 
-def _shell_setup() -> str:
+def _container_calibration(image: str) -> ContainerCalibration:
+    """Find the calibration a run will use, or stop if there is none."""
+    try:
+        calibration = container_calibration(image)
+    except RuntimeError as err:
+        _fail(str(err))
+    master = config.current_ic / "idx" / "ic" / "ic_master_file.fits"
+    if not calibration.label and not master.is_file():
+        _fail(f"{master} not found. Download the calibration with `integral data download`.")
+    console.print(f"[dim]Calibration: {calibration.description}[/dim]")
+    return calibration
+
+
+def _shell_setup(calibration: ContainerCalibration) -> str:
     """Shell lines that set up OSA in the container, common to all instruments.
 
     COMMONSCRIPT=1 is what makes the OSA scripts non-interactive. Without it they ask for
@@ -155,9 +168,10 @@ def _shell_setup() -> str:
 
     export ISDC_ENV=/opt/osa
     export REP_BASE_PROD=/data
+    export CURRENT_IC={calibration.root}
     export CFITSIO_INCLUDE_FILES=/opt/osa/templates
-    export ISDC_REF_CAT="{config.ref_catalog}"
-    export ISDC_OMC_CAT="{config.omc_catalog}"
+    export ISDC_REF_CAT="{calibration.path(config.ref_catalog)}"
+    export ISDC_OMC_CAT="{calibration.path(config.omc_catalog)}"
     export HOME=/home/integral
     export PFILES="/home/integral/pfiles;/opt/osa/pfiles"
     mkdir -pv /home/integral/pfiles
@@ -383,6 +397,7 @@ def run_ibis(
         end_level = "IMA"
 
     target_image = image or config.docker_image
+    calibration = _container_calibration(target_image)
 
     band_desc = f"{num_bands} band(s): " + ", ".join(
         f"{lo}-{hi} keV" for lo, hi in zip(min_bands.split(), max_bands.split())
@@ -430,7 +445,7 @@ def run_ibis(
     bash_pipeline = f"""
     set -e
     ulimit -s unlimited || true
-    {_shell_setup()}
+    {_shell_setup(calibration)}
 
     echo "=== 1. Initialising Observation Group ({og_name}) ==="
     og_create idxSwg="scw.list" \
@@ -454,9 +469,9 @@ def run_ibis(
         SWITCH_disableCompton="{disable_compton_str}" \
         OBS1_CleanMode={clean_mode} \
         brPifThreshold={bright_threshold} \
-        CAT_refCat="{config.ref_catalog}[ISGRI_FLAG>0]" \
-        brSrcDOL="{config.ref_catalog}[ISGRI_FLAG2==5&&ISGR_FLUX_1>100]" \
-        IC_Group="/data/idx/ic/ic_master_file.fits[1]" \
+        CAT_refCat="{calibration.path(config.ref_catalog)}[ISGRI_FLAG>0]" \
+        brSrcDOL="{calibration.path(config.ref_catalog)}[ISGRI_FLAG2==5&&ISGR_FLUX_1>100]" \
+        IC_Group="{calibration.master}[1]" \
         IC_Alias="{ic_alias}"
 
 
@@ -558,6 +573,7 @@ def run_jemx(
     scws = _select_scws(scw_input, f"JEMX{jemx_unit}")
 
     target_image = image or config.docker_image
+    calibration = _container_calibration(target_image)
 
     console.print(
         Panel(
@@ -587,7 +603,7 @@ def run_jemx(
     bash_pipeline = f"""
     set -e
     ulimit -s unlimited || true
-    {_shell_setup()}
+    {_shell_setup(calibration)}
 
     echo "=== 1. Initialising Observation Group ({og_name}) ==="
     og_create idxSwg="scw.list" \
@@ -608,7 +624,7 @@ def run_jemx(
         chanHigh="{chan_high}" \
         CAT_I_usrCat="" \
         LCR_timeStep={time_step} \
-        IC_Group="/data/idx/ic/ic_master_file.fits[1]" \
+        IC_Group="{calibration.master}[1]" \
         IC_Alias="{ic_alias}"
 
     # Copy commonlog to observation group directory for archiving
@@ -660,6 +676,7 @@ def run_omc(
     scws = _select_scws(scw_input, "OMC")
 
     target_image = image or config.docker_image
+    calibration = _container_calibration(target_image)
     _confirm_and_prepare(
         workdir,
         obs_dir,
@@ -671,7 +688,7 @@ def run_omc(
 
     bash_pipeline = f"""
     set -e
-    {_shell_setup()}
+    {_shell_setup(calibration)}
 
     echo "=== 1. Initialising Observation Group ({og_name}) ==="
     og_create idxSwg="scw.list" \
@@ -685,7 +702,7 @@ def run_omc(
     omc_science_analysis \
         startLevel="{start_level}" \
         endLevel="{end_level}" \
-        IC_Group="/data/idx/ic/ic_master_file.fits[1]" \
+        IC_Group="{calibration.master}[1]" \
         IC_Alias="{ic_alias}"
 
     # Copy commonlog to observation group directory for archiving
@@ -745,6 +762,7 @@ def run_spi(
     scws = _select_scws(scw_input, "SPI")
 
     target_image = image or config.docker_image
+    calibration = _container_calibration(target_image)
     _confirm_and_prepare(
         workdir,
         obs_dir,
@@ -756,7 +774,7 @@ def run_spi(
 
     bash_pipeline = f"""
     set -e
-    {_shell_setup()}
+    {_shell_setup(calibration)}
 
     echo "=== 1. Initialising Observation Group ({og_name}) ==="
     og_create idxSwg="scw.list" \
@@ -767,7 +785,7 @@ def run_spi(
 
     echo "=== 2. Running spi_science_analysis ==="
     cd obs/{og_name}
-    export ISDC_REF_CAT="{config.ref_catalog}[1]"
+    export ISDC_REF_CAT="{calibration.path(config.ref_catalog)}[1]"
     spi_science_analysis \
         obs_group="og_spi.fits[GROUPING]" \
         coeff_DOL="" \
@@ -777,7 +795,7 @@ def run_spi(
         run_simulation="no" \
         run_cat_extract="{run_to_spiros}" \
         run_spiros="{run_to_spiros}" \
-        IC_Group="/data/idx/ic/ic_master_file.fits[1]" \
+        IC_Group="{calibration.master}[1]" \
         IC_Alias="{ic_alias}"
 
     # Copy commonlog to observation group directory for archiving
