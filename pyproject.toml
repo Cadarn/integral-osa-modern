@@ -19,6 +19,7 @@ dependencies = [
     "pydantic>=2.6.0",
     "tqdm>=4.66.0",
     "textual>=8.2.8",
+    "pydantic-ai>=2.41.0",
 ]
 
 [project.optional-dependencies]
@@ -27,6 +28,10 @@ dev = [
     "pytest-asyncio>=0.23.0",
     "ruff>=0.3.0",
     "pyright>=1.1.400",
+]
+# The analysis code itself needs only the core dependencies; this adds the notebook.
+analytics = [
+    "marimo>=0.24.0",
 ]
 
 [project.scripts]
@@ -51,6 +56,10 @@ ignore = [
     "B008",   # typer.Option()/typer.Argument()/Path.cwd() as call defaults is the idiomatic Typer pattern
     "BLE001", # top-level CLI command handlers intentionally catch-all to print a friendly error and exit 1
 ]
+
+[tool.ruff.lint.per-file-ignores]
+# marimo's own file format: a bare name displays an element, and every cell ends in "return"
+"notebooks/*.py" = ["B018", "PLR1711"]
 
 [tool.pyright]
 pythonVersion = "3.12"
