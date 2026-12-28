@@ -90,21 +90,29 @@ def run_benchmark(
     console.print(
         f"\n[bold cyan]2. Benchmarking Full Reduction & Mosaicing on {scw_input}...[/bold cyan]"
     )
-    from integral.instruments.ibis import run_ibis
+    from integral.instruments.analysis import analysis_app
 
     t0 = time.perf_counter()
     try:
-        # Run reduction via CLI
-        run_ibis(
-            scw_input=scw_input,
-            e_min=e_min,
-            e_max=e_max,
-            start_level="DEAD",
-            workdir=workdir,
-            og_name="obs_bench",
-            mosaic=True,
-            clean=True,
+        # Go through the CLI parser, so that every option gets its real default.
+        exit_code = typer.main.get_command(analysis_app).main(
+            args=[
+                "ibis",
+                scw_input,
+                "--bands",
+                f"{e_min}-{e_max}",
+                "--start-level",
+                "COR",
+                "--workdir",
+                str(workdir),
+                "--og",
+                "obs_bench",
+                "--yes",
+            ],
+            standalone_mode=False,
         )
+        if exit_code:
+            raise RuntimeError(f"IBIS reduction exited with code {exit_code}")
         total_reduction_time = time.perf_counter() - t0
 
         mosa_res = workdir / "obs" / "obs_bench" / "isgri_mosa_res.fits"

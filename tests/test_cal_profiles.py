@@ -2,6 +2,10 @@
 Tests for calibration profile management and cross-run comparison.
 """
 
+import pytest
+
+from integral.core import calibration
+from integral.core.ic_master import alias_versions, unresolved_versions
 from integral_cli.cal_profiles import (
     CalibrationProfile,
     CalibrationRule,
@@ -9,6 +13,7 @@ from integral_cli.cal_profiles import (
     list_profiles,
     save_user_profile,
 )
+from tests.ic_tree import write_ic_tree
 
 
 def test_builtin_profiles():
@@ -18,11 +23,62 @@ def test_builtin_profiles():
 
     esa = get_profile("esa-2022")
     assert esa.name == "esa-2022"
-    assert len(esa.rules) == 4
-    rule_indices = [r.index for r in esa.rules]
-    assert "ISGR-RMF.-RSP-IDX.fits" in rule_indices
-    assert "ISGR-BACK-BKG-IDX.fits" in rule_indices
-    assert "JMX2-IMOD-GRP-IDX.fits" in rule_indices
+    assert esa.alias_source == "IC_11.1_final"
+    assert "spi" in esa.unsupported
+
+
+@pytest.fixture
+def archive(tmp_path, monkeypatch):
+    monkeypatch.setattr(calibration, "PROFILES_DIR", tmp_path / "profiles")
+    write_ic_tree(tmp_path / "archive")
+    return tmp_path / "archive"
+
+
+def test_esa_2022_is_consistent(archive):
+    """The OSA alias asks for the versions of ESA's run, and the index files have them all."""
+    before = (archive / "idx" / "ic" / "ic_master_file.fits").read_bytes()
+    idx = calibration.provision_profile_tree(get_profile("esa-2022"), archive) / "idx" / "ic"
+
+    versions = alias_versions(idx / "ic_master_file.fits", "OSA")
+    assert versions["ISGR_EFFC_MOD"] == 1
+    assert versions["ISGR_RMF_RSP"] == 1
+    assert versions["JMX2_IMOD_GRP"] == 25
+    assert unresolved_versions(idx, versions) == []
+    assert (archive / "idx" / "ic" / "ic_master_file.fits").read_bytes() == before
+
+
+def test_a_profile_that_removes_what_the_alias_needs_fails(archive):
+    profile = CalibrationProfile(
+        name="broken",
+        description="removes the version the OSA alias asks for",
+        rules=[CalibrationRule(index="ISGR-RMF.-RSP-IDX.fits", max_version=1)],
+    )
+    with pytest.raises(ValueError, match="ISGR_RMF_RSP version 2 is not in"):
+        calibration.provision_profile_tree(profile, archive)
+    assert not (calibration.get_profiles_dir() / "envs" / "broken").exists()
+
+    consistent = profile.model_copy(update={"alias_source": "IC_11.1_final"})
+    calibration.provision_profile_tree(consistent, archive)
+
+
+def test_a_profile_fails_if_the_alias_changed_or_an_index_is_unknown(archive):
+    esa = get_profile("esa-2022")
+    changed = esa.model_copy(update={"expected_versions": {"ISGR_EFFC_MOD": 3}})
+    with pytest.raises(ValueError, match="ISGR_EFFC_MOD is version 1, expected 3"):
+        calibration.provision_profile_tree(changed, archive)
+    unknown = CalibrationProfile(
+        name="x", description="", rules=[CalibrationRule(index="NO-SUCH-IDX.fits", max_version=1)]
+    )
+    with pytest.raises(FileNotFoundError, match="NO-SUCH"):
+        calibration.provision_profile_tree(unknown, archive)
+
+
+def test_provisioning_leaves_nothing_of_an_older_build(archive):
+    esa = get_profile("esa-2022")
+    stale = calibration.provision_profile_tree(esa, archive) / "idx" / "ic" / "OLD-OLD-OLD-IDX.fits"
+    stale.write_text("stale")
+    calibration.provision_profile_tree(esa, archive)
+    assert not stale.exists()
 
 
 def test_save_and_retrieve_user_profile(tmp_path, monkeypatch):
@@ -48,50 +104,3 @@ def test_save_and_retrieve_user_profile(tmp_path, monkeypatch):
     assert retrieved.name == "custom-test"
     assert len(retrieved.rules) == 1
     assert retrieved.rules[0].max_version == 1
-
-
-def test_prune_and_restore_ic_master(tmp_path):
-    import numpy as np
-    from astropy.io import fits
-
-    from integral.core.calibration import prune_ic_master, restore_ic_master
-
-    master_file = tmp_path / "ic_master_file.fits"
-
-    # Create synthetic master FITS file with MEMBER_LOCATION table
-    c1 = fits.Column(
-        name="MEMBER_LOCATION",
-        format="64A",
-        array=np.array(
-            [
-                "IBIS/cal/isgr_cal.fits",
-                "ISGR/bkg/isgr_bkg.fits",
-                "SPI/gain/spi_gain.fits",
-                "JMX1/imod/jmx1_imod.fits",
-                "GNRL/refr/gnrl_cat.fits",
-            ]
-        ),
-    )
-    hdu_table = fits.BinTableHDU.from_columns([c1])
-    hdul = fits.HDUList([fits.PrimaryHDU(), fits.ImageHDU(), hdu_table])
-    hdul.writeto(master_file)
-
-    # Prune for IBIS only (should keep IBIS, ISGR, and GNRL = 3)
-    kept, orig, target = prune_ic_master(master_file=master_file, instruments=["IBIS"])
-    assert orig == 5
-    assert kept == 3
-    assert master_file.with_suffix(".fits.bak").exists()
-
-    with fits.open(target) as h_after:
-        locs = list(h_after[2].data["MEMBER_LOCATION"])
-        assert len(locs) == 3
-        assert "IBIS/cal/isgr_cal.fits" in locs
-        assert "ISGR/bkg/isgr_bkg.fits" in locs
-        assert "GNRL/refr/gnrl_cat.fits" in locs
-        assert "SPI/gain/spi_gain.fits" not in locs
-
-    # Restore from backup
-    restored, _bak = restore_ic_master(master_file=master_file)
-    assert restored.exists()
-    with fits.open(restored) as h_restored:
-        assert len(h_restored[2].data["MEMBER_LOCATION"]) == 5

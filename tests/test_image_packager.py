@@ -1,8 +1,16 @@
 """Tests for dedicated instrument Docker image packager."""
 
-import tempfile
-from pathlib import Path
+import os
+import shutil
+import subprocess
 
+import pytest
+from typer.testing import CliRunner
+
+from integral.cli.main import app
+from integral.core import calibration, image_packager
+from integral.core.calibration import prune_ic_master
+from integral.core.ic_master import alias_versions, index_members
 from integral.core.image_packager import (
     INSTRUMENT_SPECS,
     compute_stage_content_digest,
@@ -11,6 +19,21 @@ from integral.core.image_packager import (
     generate_instrument_dockerfile,
     stage_instrument_calibration_tree,
 )
+from tests.ic_tree import write_ic_tree
+
+
+@pytest.fixture
+def archive(tmp_path, monkeypatch):
+    root = tmp_path / "archive"
+    write_ic_tree(root)
+    monkeypatch.setattr(calibration, "PROFILES_DIR", tmp_path / "profiles")
+    monkeypatch.setenv("CURRENT_IC", str(root))
+    monkeypatch.setenv("REP_BASE_PROD", str(root))
+    return root
+
+
+def stage(archive, target, instrument="ibis", profile="latest"):
+    return stage_instrument_calibration_tree(instrument, target, profile, source_ic_dir=archive)
 
 
 def test_instrument_specs_coverage():
@@ -23,11 +46,12 @@ def test_instrument_specs_coverage():
         assert len(spec.cat_dirs) > 0
 
 
-def test_detect_ic_release_tag():
-    """Verify automatic resolution of IC release date tag."""
-    tag = detect_ic_release_tag()
-    assert tag.startswith("ic")
-    assert len(tag) >= 8  # e.g. "ic202505"
+def test_detect_ic_release_tag(archive):
+    """The tag is the date of the master file, never the current month."""
+    assert detect_ic_release_tag(archive) == "ic202505"
+    (archive / "idx" / "ic" / "ic_master_file.fits").unlink()
+    with pytest.raises(FileNotFoundError):
+        detect_ic_release_tag(archive)
 
 
 def test_construct_image_tags():
@@ -72,28 +96,92 @@ def test_generate_instrument_dockerfile():
     assert "COPY ic/ /opt/osa/caldb/ic/" in content
 
 
-def test_stage_instrument_calibration_tree_and_digest():
-    """Verify selective staging of IC trees and content digest."""
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        tmp_path = Path(tmp_dir)
-        source_ic = tmp_path / "source_ic"
-        (source_ic / "ic" / "omc").mkdir(parents=True)
-        (source_ic / "ic" / "omc" / "test_file.fits").write_text("mock fits data")
-        (source_ic / "idx" / "ic").mkdir(parents=True)
-        (source_ic / "idx" / "ic" / "ic_master_file.fits").write_text("mock master file")
-        (source_ic / "cat" / "hec").mkdir(parents=True)
-        (source_ic / "cat" / "hec" / "gnrl_refr_cat_0043.fits").write_text("mock catalog")
+@pytest.mark.parametrize("instrument", list(INSTRUMENT_SPECS))
+def test_stage_holds_everything_the_instrument_needs(archive, tmp_path, instrument):
+    counts = stage(archive, tmp_path / "stage", instrument)
+    assert all(counts.values())
+    kept = index_members(tmp_path / "stage" / "idx" / "ic" / "ic_master_file.fits")
+    assert {"ibis": "ISGR", "jemx": "JMX2", "omc": "OMC.", "spi": "SPI."}[instrument] in {
+        m[:4] for m in kept
+    }
 
-        stage_path = tmp_path / "stage"
-        counts = stage_instrument_calibration_tree(
-            instrument="omc",
-            target_stage_dir=stage_path,
-            profile_name="latest",
-            source_ic_dir=source_ic,
-        )
-        assert (stage_path / "ic" / "omc").exists()
-        assert (stage_path / "idx" / "ic" / "ic_master_file.fits").exists()
-        assert counts["ic_files"] > 0
 
-        digest = compute_stage_content_digest(stage_path)
-        assert len(digest) == 8
+def test_stage_refuses_a_used_folder(archive, tmp_path):
+    stage(archive, tmp_path / "stage")
+    with pytest.raises(FileExistsError):
+        stage(archive, tmp_path / "stage", "jemx")
+
+
+def test_packaging_uses_a_new_folder_every_time(archive, monkeypatch):
+    folders = []
+
+    def fake_stage(target_stage_dir, **kwargs):
+        folders.append(target_stage_dir)
+        return stage_instrument_calibration_tree(target_stage_dir=target_stage_dir, **kwargs)
+
+    monkeypatch.setattr(image_packager, "stage_instrument_calibration_tree", fake_stage)
+    for _ in range(2):
+        result = CliRunner().invoke(app, ["docker", "package", "-i", "omc", "--dry-run"])
+        assert result.exit_code == 0, result.output
+    assert folders[0] != folders[1]
+    for folder in folders:
+        shutil.rmtree(folder)
+
+
+def test_stage_uses_the_original_of_a_pruned_master(archive, tmp_path):
+    prune_ic_master(archive / "idx" / "ic" / "ic_master_file.fits", ["ibis"])
+    stage(archive, tmp_path / "stage", "jemx")
+    kept = index_members(tmp_path / "stage" / "idx" / "ic" / "ic_master_file.fits")
+    assert "JMX2-IMOD-GRP-IDX.fits" in kept
+
+
+def test_stage_copies_the_files_behind_links(archive, tmp_path):
+    catalogue = archive / "cat" / "hec" / "gnrl_refr_cat_0043.fits"
+    elsewhere = tmp_path / "elsewhere.fits"
+    catalogue.rename(elsewhere)
+    catalogue.symlink_to(elsewhere)
+    stage(archive, tmp_path / "stage")
+    staged = tmp_path / "stage" / "cat" / "hec" / catalogue.name
+    assert not staged.is_symlink()
+    assert staged.read_bytes() == elsewhere.read_bytes()
+
+
+@pytest.mark.parametrize("damage", ["folder", "member", "catalogue", "master"])
+def test_an_incomplete_archive_is_an_error(archive, tmp_path, monkeypatch, damage):
+    if damage == "folder":
+        shutil.rmtree(archive / "ic" / "irem")
+    elif damage == "member":
+        (archive / "ic" / "ibis" / "mod" / "isgr_rmf_rsp_0002.fits").unlink()
+    elif damage == "catalogue":
+        (archive / "cat" / "hec" / "gnrl_refr_cat_0043.fits").unlink()
+    else:
+        (archive / "idx" / "ic" / "ic_master_file.fits").write_text("not a FITS file")
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("docker was run"))
+    result = CliRunner().invoke(app, ["docker", "package", "-i", "ibis", "-c", "test"])
+    assert result.exit_code == 1, result.output
+
+
+def test_digest_covers_every_byte_and_nothing_else(archive, tmp_path):
+    stage(archive, tmp_path / "a")
+    digest = compute_stage_content_digest(tmp_path / "a")
+    assert len(digest) == 64
+
+    # Same content staged again, at another time and place: same digest.
+    stage(archive, tmp_path / "b")
+    target = tmp_path / "b" / "ic" / "ibis" / "mod" / "isgr_rmf_rsp_0002.fits"
+    os.utime(target, (0, 0))
+    assert compute_stage_content_digest(tmp_path / "b") == digest
+
+    # One byte changed, same name and size: different digest.
+    content = bytearray(target.read_bytes())
+    content[0] ^= 1
+    target.write_bytes(content)
+    assert compute_stage_content_digest(tmp_path / "b") != digest
+
+
+def test_esa_2022_image(archive, tmp_path):
+    stage(archive, tmp_path / "stage", "ibis", "esa-2022")
+    master = tmp_path / "stage" / "idx" / "ic" / "ic_master_file.fits"
+    assert alias_versions(master, "OSA")["ISGR_EFFC_MOD"] == 1
+    with pytest.raises(ValueError, match="SPI_GNRL_BTI"):
+        stage(archive, tmp_path / "spi", "spi", "esa-2022")

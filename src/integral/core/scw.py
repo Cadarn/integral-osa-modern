@@ -1,17 +1,19 @@
 from pathlib import Path
 
 
-def filter_pointing_scws(scw_ids: list[str], rev_id: str) -> list[str]:
-    """Select pointing ScWs (IDs ending '0010') for a revolution, falling back to all IDs.
+def scw_type(scw_id: str) -> str:
+    """Return POINTING, SLEW or OTHER for a 12-digit Science Window ID.
 
-    Mirrors the convention used throughout this project: a revolution's ScWs are mostly
-    "pointing" observations (ending in 0010) interleaved with slews/other IDs; when no
-    ScW ends in 0010 (unusual, but seen on some revolutions), fall back to every ID.
+    The last digit is the type flag: 0 pointing, 1 slew, 2 other. This is how OSA itself sets the
+    SW_TYPE keyword (make_swg_lib/c_make_swg_lib.cpp: SCW_FLAG = 11, swTypeNames). The digits before
+    it count subdivisions, so a long pointing continues as ...0020, ...0030 and so on.
     """
-    pointing = sorted(s for s in scw_ids if s.startswith(rev_id) and s.endswith("0010"))
-    if pointing:
-        return pointing
-    return sorted(s for s in scw_ids if len(s) >= 12)
+    return {"0": "POINTING", "1": "SLEW"}.get(scw_id[11:12], "OTHER")
+
+
+def filter_pointing_scws(scw_ids: list[str], rev_id: str) -> list[str]:
+    """Select every pointing ScW of a revolution, including later subdivisions of a pointing."""
+    return sorted(s for s in scw_ids if s.startswith(rev_id) and scw_type(s) == "POINTING")
 
 
 def validate_scws_have_data(
@@ -40,7 +42,7 @@ def validate_scws_have_data(
         "JEMX1": "jmx1_events.fits",
         "JEMX2": "jmx2_events.fits",
         "OMC": "omc_shots.fits",
-        "SPI": "spi_raw.fits",
+        "SPI": "spi_oper.fits",
     }
 
     scw_base = archive_base / "scw"
