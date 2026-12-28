@@ -32,7 +32,7 @@ class Container:
 
     def param(self, name: str) -> str | None:
         """Value of an OSA `name=value` argument in the last command."""
-        match = re.search(rf"(?<!\\S){name}=(\"[^\"]*\"|\\S+)", self.commands[-1])
+        match = re.search(rf"(?<!\S){name}=(\"[^\"]*\"|\S+)", self.commands[-1])
         return match.group(1).strip('"') if match else None
 
 
@@ -88,3 +88,31 @@ def test_benchmark_runs_the_full_reduction_from_cor(tmp_path, archive, container
     )
     assert "Full reduction failed" not in result.output
     assert container.param("startLevel") == "COR"
+
+
+def test_time_step_reaches_the_real_ibis_parameter(tmp_path, archive, container):
+    result = analyse(tmp_path, "ibis", "--end-level", "LCR", "--time-step", "25")
+    assert result.exit_code == 0, result.output
+    assert container.param("ILCR_delta_t") == "25.0"
+    assert "lcr_timeStep" not in container.commands[-1]
+    assert container.param("OBS1_SearchMode") is None
+
+
+def test_time_step_default_is_the_osa_default(tmp_path, archive, container):
+    assert analyse(tmp_path, "ibis", "--end-level", "LCR").exit_code == 0
+    assert container.param("ILCR_delta_t") == "100.0"
+
+
+@pytest.mark.parametrize(
+    ("instrument", "args"),
+    [
+        ("ibis", ["--time-step", "0.05"]),
+        ("ibis", ["--time-step", "20000"]),
+        ("ibis", ["--timing-mode", "pif", "--time-step", "1"]),
+        ("jemx", ["--time-step", "0.05"]),
+    ],
+)
+def test_impossible_timing_requests_stop_the_run(tmp_path, archive, container, instrument, args):
+    result = analyse(tmp_path, instrument, *args)
+    assert result.exit_code == 1
+    assert container.commands == []

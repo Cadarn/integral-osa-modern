@@ -168,27 +168,16 @@ def test_parse_jemx_energy_channels_rejects_impossible_bands():
         parse_jemx_energy_channels("30.1-30.2")
 
 
-def test_validate_time_step_bounds():
-    from integral_cli.analysis import validate_time_step
+def test_validate_time_step_uses_the_osa_limits():
+    from integral.instruments.common import (
+        IBIS_TIME_STEP_LIMITS,
+        JEMX_TIME_STEP_LIMITS,
+        validate_time_step,
+    )
 
-    # Positive standard steps succeed
-    validate_time_step(10.0, "standard")
-    validate_time_step(0.5, "standard")
-
-    # Non-positive steps fail
-    with pytest.raises(ValueError, match="strictly positive"):
-        validate_time_step(0.0, "standard")
-    with pytest.raises(ValueError, match="strictly positive"):
-        validate_time_step(-5.0, "standard")
-
-    # Too small standard step fails
-    with pytest.raises(ValueError, match="too fine"):
-        validate_time_step(0.01, "standard")
-
-    # Fine PIF step succeeds
-    validate_time_step(0.005, "pif")
-    validate_time_step(0.0001, "pif")
-
-    # Sub-microsecond step fails even in PIF mode
-    with pytest.raises(ValueError, match="cannot be smaller"):
-        validate_time_step(0.000001, "pif")
+    for good in (0.1, 100.0, 10000.0):
+        validate_time_step(good, IBIS_TIME_STEP_LIMITS)
+    validate_time_step(20000.0, JEMX_TIME_STEP_LIMITS)
+    for bad in (0.0, -5.0, 0.05, 10001.0, float("nan")):
+        with pytest.raises(ValueError, match="not allowed"):
+            validate_time_step(bad, IBIS_TIME_STEP_LIMITS)

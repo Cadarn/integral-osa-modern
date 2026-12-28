@@ -6,6 +6,7 @@ import shutil
 import sys
 import time
 from pathlib import Path
+from typing import NoReturn
 
 import typer
 from rich.console import Console
@@ -16,6 +17,9 @@ from integral.core.config import config
 from integral.core.docker import run_container
 from integral.core.scw import validate_scws_have_data
 from integral.instruments.common import (
+    IBIS_DEFAULT_TIME_STEP,
+    IBIS_TIME_STEP_LIMITS,
+    JEMX_TIME_STEP_LIMITS,
     parse_energy_bands,
     parse_jemx_energy_channels,
     validate_time_step,
@@ -25,6 +29,12 @@ from integral.instruments.jemx_channels import NOMINAL_KEV, channels_to_kev, des
 
 console = Console()
 analysis_app = typer.Typer(help="Run INTEGRAL scientific reduction pipelines and benchmarks")
+
+
+def _fail(message: str) -> NoReturn:
+    """Print an error and stop the command with exit code 1."""
+    console.print(f"[bold red]Error: {message}[/bold red]")
+    raise typer.Exit(code=1)
 
 
 def _warn_if_correction_skipped(start_level: str, obs_dir: Path, clean: bool) -> None:
@@ -171,14 +181,15 @@ def run_ibis(
         help="Bright PIF threshold for background calculation (brPifThreshold)",
     ),
     time_step: float = typer.Option(
-        10.0,
+        IBIS_DEFAULT_TIME_STEP,
         "--time-step",
-        help="Lightcurve time step / bin size in seconds (IBIS_II_lcr_timeStep, default: 10.0s)",
+        help="Light-curve time bin in seconds (ILCR_delta_t, 0.1 to 10000, OSA default: 100)",
     ),
     timing_mode: str = typer.Option(
         "standard",
         "--timing-mode",
-        help="Timing analysis mode: 'standard' (regular lightcurve) or 'pif' (pixel illumination fraction / fast pulsar timing)",
+        hidden=True,
+        help="Only 'standard' is supported. The former 'pif' mode never worked.",
     ),
     mosaic: bool = typer.Option(
         True, "--mosaic/--no-mosaic", help="Run multi-ScW mosaicing stage (IMA2)"
@@ -225,27 +236,20 @@ def run_ibis(
     else:
         end_level = "IMA2" if mosaic else "IMA"
 
-    # If LCR is chosen in interactive mode and time_step wasn't explicitly given
     if is_interactive and end_level == "LCR":
-        console.print("\n[bold cyan]─── Lightcurve Timing Configuration ───[/bold cyan]")
-        console.print("  [cyan]1[/cyan]: Standard Lightcurve (10.0s bins)")
-        console.print("  [cyan]2[/cyan]: High-Resolution / Pulsar Timing (PIF mode, sub-second)")
-        console.print("  [cyan]3[/cyan]: Custom Time Bin")
-        t_choice = Prompt.ask("Select timing mode", default="1", choices=["1", "2", "3"])
-        if t_choice == "1":
-            timing_mode = "standard"
-            time_step = 10.0
-        elif t_choice == "2":
-            timing_mode = "pif"
-            t_input = Prompt.ask(
-                "Enter high-res time bin in seconds (e.g. 0.005 for 5ms)", default="0.005"
-            )
-            time_step = float(t_input)
-        else:
-            t_input = Prompt.ask("Enter time bin in seconds", default="10.0")
-            time_step = float(t_input)
-            if time_step < 0.05:
-                timing_mode = "pif"
+        time_step = float(
+            Prompt.ask("Light-curve time bin in seconds (0.1 to 10000)", default=str(time_step))
+        )
+
+    if timing_mode != "standard":
+        _fail(
+            f"--timing-mode {timing_mode} is not supported. OSA light curves have a minimum bin of "
+            "0.1 s, so sub-0.1 s pulsar timing needs event-level tools outside this command."
+        )
+    try:
+        validate_time_step(time_step, IBIS_TIME_STEP_LIMITS)
+    except ValueError as err:
+        _fail(str(err))
 
     workdir.mkdir(parents=True, exist_ok=True)
     scw_file = workdir / "scw.list"
@@ -300,7 +304,7 @@ def run_ibis(
     det_desc = ", ".join(detectors) if detectors else "None"
 
     timing_info = (
-        f"\n• Timing (LCR):    [cyan]{time_step}s bin size ({timing_mode.upper()} mode)[/cyan]"
+        f"\n• Timing (LCR):    [cyan]{time_step:g} s bins[/cyan]"
         if end_level == "LCR"
         else ""
     )
@@ -326,17 +330,9 @@ def run_ibis(
             console.print("[yellow]Analysis cancelled by user.[/yellow]")
             raise typer.Exit(code=0)
 
-    validate_time_step(time_step, timing_mode)
-
     disable_isgri_str = "no" if isgri else "yes"
     disable_picsit_str = "no" if picsit else "yes"
     disable_compton_str = "no" if compton else "yes"
-
-    # High-resolution PIF mode configurations for fast/pulsar timing
-    pif_flags = ""
-    if timing_mode == "pif":
-        # Enable detailed pixel illumination calculation for fine time-resolved lightcurves
-        pif_flags = f"ILCR_delta_t={time_step} OBS1_SearchMode=1"
 
     bash_pipeline = f"""
     set -e
@@ -374,13 +370,12 @@ def run_ibis(
         IBIS_II_ChanNum={num_bands} \
         IBIS_II_E_band_min="{min_bands}" \
         IBIS_II_E_band_max="{max_bands}" \
-        IBIS_II_lcr_timeStep={time_step} \
+        ILCR_delta_t={time_step} \
         SWITCH_disableIsgri="{disable_isgri_str}" \
         SWITCH_disablePICsIT="{disable_picsit_str}" \
         SWITCH_disableCompton="{disable_compton_str}" \
         OBS1_CleanMode={clean_mode} \
         brPifThreshold={bright_threshold} \
-        {pif_flags} \
         CAT_refCat="{config.ref_catalog}[ISGRI_FLAG>0]" \
         brSrcDOL="{config.ref_catalog}[ISGRI_FLAG2==5&&ISGR_FLUX_1>100]" \
         IC_Group="/data/idx/ic/ic_master_file.fits[1]" \
@@ -447,7 +442,10 @@ def run_jemx(
     ),
 ):
     """Run JEM-X science analysis pipeline (j_science_analysis) with native ARM64 container."""
-    validate_time_step(time_step, timing_mode="standard")
+    try:
+        validate_time_step(time_step, JEMX_TIME_STEP_LIMITS)
+    except ValueError as err:
+        _fail(str(err))
 
     # Resolve JEM-X energy channels
     if energy_bands:

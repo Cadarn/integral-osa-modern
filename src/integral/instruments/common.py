@@ -13,6 +13,12 @@ from integral.instruments.jemx_channels import kev_band_to_channels
 
 console = Console()
 
+# Limits of the OSA light-curve bin parameters, from ibis_science_analysis.par (ILCR_delta_t) and
+# jemx_science_analysis.par (LCR_timeStep, no upper limit).
+IBIS_TIME_STEP_LIMITS = (0.1, 10000.0)
+JEMX_TIME_STEP_LIMITS = (0.1, float("inf"))
+IBIS_DEFAULT_TIME_STEP = 100.0
+
 
 def parse_energy_bands(band_spec: str) -> tuple[str, str, int]:
     """Parse and validate one or more energy bands.
@@ -91,18 +97,13 @@ def parse_jemx_energy_channels(band_spec: str) -> tuple[str, str, int]:
     )
 
 
-def validate_time_step(time_step: float, timing_mode: str = "standard") -> None:
-    """Validate lightcurve time step parameter (seconds)."""
-    if time_step <= 0:
-        raise ValueError(f"Time step / bin size must be strictly positive (> 0), got {time_step}s.")
-    if timing_mode == "standard" and time_step < 0.05:
+def validate_time_step(time_step: float, limits: tuple[float, float]) -> None:
+    """Check a light-curve time bin (seconds) against the limits of the OSA parameter."""
+    low, high = limits
+    if not low <= time_step <= high:
+        upper = f" to {high:g}" if high != float("inf") else " or more"
         raise ValueError(
-            f"Standard lightcurve mode time step ({time_step}s) is too fine (< 0.05s) and will cause "
-            "extreme memory/runtime overhead. Use '--timing-mode pif' for high-resolution timing."
-        )
-    if timing_mode == "pif" and time_step < 0.00001:
-        raise ValueError(
-            f"PIF timing step ({time_step}s) cannot be smaller than 10 microseconds (0.00001s)."
+            f"Time step {time_step:g} s is not allowed: OSA light curves need {low:g}{upper} s."
         )
 
 
