@@ -2,6 +2,7 @@
 Analysis execution and benchmarking helpers for INTEGRAL instruments (IBIS, JEM-X, SPI).
 """
 
+import re
 import shutil
 import sys
 import time
@@ -27,6 +28,39 @@ from integral.instruments.common import (
 from integral.instruments.common import resolve_scw_ids as _resolve_scw_ids
 from integral.instruments.jemx_channels import NOMINAL_KEV, channels_to_kev, describe_channels
 
+# Levels accepted by each OSA script, from its .par file.
+IBIS_LEVELS = (
+    "COR",
+    "GTI",
+    "DEAD",
+    "BIN_I",
+    "BKG_I",
+    "CAT_I",
+    "IMA",
+    "IMA2",
+    "BIN_S",
+    "CAT_S",
+    "SPE",
+    "LCR",
+    "COMP",
+    "CLEAN",
+)
+JEMX_LEVELS = (
+    "COR",
+    "GTI",
+    "DEAD",
+    "CAT_I",
+    "BIN_I",
+    "IMA",
+    "SPE",
+    "LCR",
+    "BIN_S",
+    "BIN_T",
+    "IMA2",
+)
+OMC_LEVELS = ("COR", "GTI", "IMA", "IMA2")
+SPI_LEVELS = ("POINT", "BKG", "SPIROS")
+
 console = Console()
 analysis_app = typer.Typer(help="Run INTEGRAL scientific reduction pipelines and benchmarks")
 
@@ -45,6 +79,68 @@ def _warn_if_correction_skipped(start_level: str, obs_dir: Path, clean: bool) ->
             "energy correction (COR) and every other level before it. Fluxes will be wrong. "
             "Use --start-level COR for raw data.[/bold yellow]"
         )
+
+
+def _check_level(option: str, value: str, allowed: tuple[str, ...]) -> str:
+    """Return an analysis level in upper case, or stop if the OSA script does not have it."""
+    level = value.upper()
+    if level not in allowed:
+        _fail(f"{option} {value} is not a level of this pipeline. Choose from {', '.join(allowed)}.")
+    return level
+
+
+def _observation_dir(workdir: Path, og_name: str) -> Path:
+    """Return the observation group directory; the name must be one plain path component."""
+    if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]*", og_name):
+        _fail(f"Invalid observation group name '{og_name}'. Use letters, digits, '_', '-' and '.'.")
+    return workdir / "obs" / og_name
+
+
+def _select_scws(scw_input: str, instrument: str) -> list[str]:
+    """Resolve the ScW input to windows that have data for the instrument, or stop."""
+    try:
+        requested = _resolve_scw_ids(scw_input, instrument)
+    except ValueError as err:
+        _fail(f"Cannot read Science Window input '{scw_input}': {err}")
+
+    # Windows without event data make the OSA tools fail, e.g. ii_skyimage segfaults on them.
+    scws, dropped = validate_scws_have_data(
+        requested, config.rep_base_prod, instrument=instrument
+    )
+    if dropped:
+        console.print(
+            Panel(
+                f"[yellow]Notice: Filtered out {len(dropped)} missing or empty Science Window(s) without {instrument} data:[/yellow]\n"
+                f"[dim]{', '.join(dropped[:8])}{'...' if len(dropped) > 8 else ''}[/dim]",
+                title="Data Integrity Guard",
+            )
+        )
+    if not scws:
+        _fail(f"No Science Windows with {instrument} data found for '{scw_input}'.")
+    return scws
+
+
+def _confirm_and_prepare(
+    workdir: Path, obs_dir: Path, scws: list[str], *, clean: bool, interactive: bool, always_ask: bool
+) -> None:
+    """Ask for confirmation, then clear old results and write scw.list.
+
+    Call this only after every input has been validated: it is the first step that changes files.
+    """
+    replaces_results = clean and obs_dir.exists()
+    if replaces_results:
+        console.print(f"[yellow]Existing results in {obs_dir} will be deleted.[/yellow]")
+    ask = interactive and (always_ask or replaces_results)
+    if ask and not Confirm.ask("Proceed with pipeline execution?", default=True):
+        console.print("[yellow]Analysis cancelled by user. Nothing was changed.[/yellow]")
+        raise typer.Exit(code=0)
+
+    if replaces_results:
+        shutil.rmtree(obs_dir)
+    workdir.mkdir(parents=True, exist_ok=True)
+    # og_create looks windows up by their archive directory name, which ends in .001
+    names = [f"{s}.001" if len(s) == 12 else s for s in scws]
+    (workdir / "scw.list").write_text("\n".join(names) + "\n")
 
 
 def _prompt_for_scws() -> str:
@@ -214,21 +310,23 @@ def run_ibis(
         if is_interactive:
             scw_input = _prompt_for_scws()
         else:
-            console.print("[bold red]Error: Missing required argument 'SCW_INPUT'.[/bold red]")
-            raise typer.Exit(code=1)
+            _fail("Missing required argument 'SCW_INPUT'.")
 
     # 2. Resolve Energy Bands
-    if energy_bands:
+    if not energy_bands:
+        if is_interactive and e_min == "18" and e_max == "60":
+            energy_bands = _prompt_for_energy_bands()
+        else:
+            energy_bands = f"{e_min}-{e_max}"
+    try:
         min_bands, max_bands, num_bands = parse_energy_bands(energy_bands)
-    elif is_interactive and not (e_min != "18" or e_max != "60"):
-        band_spec = _prompt_for_energy_bands()
-        min_bands, max_bands, num_bands = parse_energy_bands(band_spec)
-    else:
-        min_bands, max_bands, num_bands = parse_energy_bands(f"{e_min}-{e_max}")
+    except ValueError as err:
+        _fail(str(err))
 
-    # 3. Resolve End Level
+    # 3. Resolve analysis levels
+    start_level = _check_level("--start-level", start_level, IBIS_LEVELS)
     if end_level_opt:
-        end_level = end_level_opt.upper()
+        end_level = _check_level("--end-level", end_level_opt, IBIS_LEVELS)
     elif is_interactive and not mosaic:
         chosen_level, is_mosaic = _prompt_for_products()
         end_level = chosen_level
@@ -251,39 +349,8 @@ def run_ibis(
     except ValueError as err:
         _fail(str(err))
 
-    workdir.mkdir(parents=True, exist_ok=True)
-    scw_file = workdir / "scw.list"
-    obs_dir = workdir / "obs" / og_name
-
-    _warn_if_correction_skipped(start_level, obs_dir, clean)
-
-    if clean and obs_dir.exists():
-        shutil.rmtree(obs_dir)
-
-    scws = _resolve_scw_ids(scw_input, "IBIS")
-
-    # Validate that ScWs contain valid science telemetry (e.g. isgri_events.fits)
-    # to prevent ii_skyimage mosaicking segfaults on unobserved/aborted pointings
-    valid_scws, dropped_scws = validate_scws_have_data(
-        scws, config.rep_base_prod, instrument="IBIS"
-    )
-    if dropped_scws:
-        console.print(
-            Panel(
-                f"[yellow]Notice: Filtered out {len(dropped_scws)} unobserved or empty Science Window(s) lacking event data:[/yellow]\n"
-                f"[dim]{', '.join(dropped_scws[:8])}{'...' if len(dropped_scws) > 8 else ''}[/dim]",
-                title="Data Integrity Guard",
-            )
-        )
-    scws = valid_scws
-
-    if not scws:
-        console.print("[bold red]No valid Science Windows found for analysis.[/bold red]")
-        raise typer.Exit(code=1)
-
-    # Format ScWs with .001 extension for og_create DOL lookup
-    formatted_scws = [f"{s}.001" if (len(s) == 12 and not s.endswith(".001")) else s for s in scws]
-    scw_file.write_text("\n".join(formatted_scws) + "\n")
+    obs_dir = _observation_dir(workdir, og_name)
+    scws = _select_scws(scw_input, "IBIS")
 
     if end_level == "IMA2" and len(scws) <= 1:
         end_level = "IMA"
@@ -324,11 +391,10 @@ def run_ibis(
     )
     console.print(setup_panel)
 
-    if is_interactive:
-        proceed = Confirm.ask("Proceed with pipeline execution?", default=True)
-        if not proceed:
-            console.print("[yellow]Analysis cancelled by user.[/yellow]")
-            raise typer.Exit(code=0)
+    _warn_if_correction_skipped(start_level, obs_dir, clean)
+    _confirm_and_prepare(
+        workdir, obs_dir, scws, clean=clean, interactive=is_interactive, always_ask=True
+    )
 
     disable_isgri_str = "no" if isgri else "yes"
     disable_picsit_str = "no" if picsit else "yes"
@@ -440,6 +506,9 @@ def run_jemx(
         "--ic-alias",
         help="Instrument calibration alias name in ic_master_file (default: OSA)",
     ),
+    yes: bool = typer.Option(
+        False, "--yes", "-y", help="Do not ask before replacing existing results"
+    ),
 ):
     """Run JEM-X science analysis pipeline (j_science_analysis) with native ARM64 container."""
     try:
@@ -447,9 +516,17 @@ def run_jemx(
     except ValueError as err:
         _fail(str(err))
 
+    if jemx_unit not in (1, 2):
+        _fail(f"--unit must be 1 or 2, not {jemx_unit}.")
+    start_level = _check_level("--start-level", start_level, JEMX_LEVELS)
+    end_level = _check_level("--end-level", end_level, JEMX_LEVELS)
+
     # Resolve JEM-X energy channels
     if energy_bands:
-        chan_low, chan_high, num_chan_bins = parse_jemx_energy_channels(energy_bands)
+        try:
+            chan_low, chan_high, num_chan_bins = parse_jemx_energy_channels(energy_bands)
+        except ValueError as err:
+            _fail(str(err))
     else:
         # Standard default 4-channel binning across 3-35 keV
         chan_low = "46 83 129 160"
@@ -465,38 +542,8 @@ def run_jemx(
             f"range of {NOMINAL_KEV[0]:g}-{NOMINAL_KEV[1]:g} keV.[/yellow]"
         )
 
-    workdir.mkdir(parents=True, exist_ok=True)
-    scw_file = workdir / "scw.list"
-    obs_dir = workdir / "obs" / og_name
-
-    _warn_if_correction_skipped(start_level, obs_dir, clean)
-
-    if clean and obs_dir.exists():
-        shutil.rmtree(obs_dir)
-
-    scws = _resolve_scw_ids(scw_input, f"JEMX{jemx_unit}")
-
-    valid_scws, dropped_scws = validate_scws_have_data(
-        scws, config.rep_base_prod, instrument=f"JEMX{jemx_unit}"
-    )
-    if dropped_scws:
-        console.print(
-            Panel(
-                f"[yellow]Notice: Filtered out {len(dropped_scws)} unobserved or empty Science Window(s) lacking JEM-X {jemx_unit} event data:[/yellow]\n"
-                f"[dim]{', '.join(dropped_scws[:8])}{'...' if len(dropped_scws) > 8 else ''}[/dim]",
-                title="Data Integrity Guard",
-            )
-        )
-    scws = valid_scws
-
-    if not scws:
-        console.print(
-            f"[bold red]No valid Science Windows found with JEM-X {jemx_unit} data.[/bold red]"
-        )
-        raise typer.Exit(code=1)
-
-    formatted_scws = [f"{s}.001" if (len(s) == 12 and not s.endswith(".001")) else s for s in scws]
-    scw_file.write_text("\n".join(formatted_scws) + "\n")
+    obs_dir = _observation_dir(workdir, og_name)
+    scws = _select_scws(scw_input, f"JEMX{jemx_unit}")
 
     target_image = image or config.docker_image
 
@@ -512,6 +559,16 @@ def run_jemx(
             f"• Docker Image:    [cyan]{target_image}[/cyan]",
             title="Analysis Setup",
         )
+    )
+
+    _warn_if_correction_skipped(start_level, obs_dir, clean)
+    _confirm_and_prepare(
+        workdir,
+        obs_dir,
+        scws,
+        clean=clean,
+        interactive=sys.stdin.isatty() and not yes,
+        always_ask=False,
     )
 
     inst_name = f"JMX{jemx_unit}"
@@ -592,21 +649,25 @@ def run_omc(
         "--ic-alias",
         help="Instrument calibration alias name in ic_master_file (default: OSA)",
     ),
+    yes: bool = typer.Option(
+        False, "--yes", "-y", help="Do not ask before replacing existing results"
+    ),
 ):
     """Run OMC science analysis pipeline (omc_science_analysis) with native ARM64 container."""
-    workdir.mkdir(parents=True, exist_ok=True)
-    scw_file = workdir / "scw.list"
-    obs_dir = workdir / "obs" / og_name
-
-    if clean and obs_dir.exists():
-        shutil.rmtree(obs_dir)
-
-    scws = _resolve_scw_ids(scw_input, "OMC")
-
-    formatted_scws = [f"{s}.001" if (len(s) == 12 and not s.endswith(".001")) else s for s in scws]
-    scw_file.write_text("\n".join(formatted_scws) + "\n")
+    start_level = _check_level("--start-level", start_level, OMC_LEVELS)
+    end_level = _check_level("--end-level", end_level, OMC_LEVELS)
+    obs_dir = _observation_dir(workdir, og_name)
+    scws = _select_scws(scw_input, "OMC")
 
     target_image = image or config.docker_image
+    _confirm_and_prepare(
+        workdir,
+        obs_dir,
+        scws,
+        clean=clean,
+        interactive=sys.stdin.isatty() and not yes,
+        always_ask=False,
+    )
 
     bash_pipeline = f"""
     set -e
@@ -682,21 +743,24 @@ def run_spi(
         "--ic-alias",
         help="Instrument calibration alias name in ic_master_file (default: OSA)",
     ),
+    yes: bool = typer.Option(
+        False, "--yes", "-y", help="Do not ask before replacing existing results"
+    ),
 ):
     """Run SPI science analysis pipeline (spi_science_analysis) with native ARM64 container."""
-    workdir.mkdir(parents=True, exist_ok=True)
-    scw_file = workdir / "scw.list"
-    obs_dir = workdir / "obs" / og_name
-
-    if clean and obs_dir.exists():
-        shutil.rmtree(obs_dir)
-
-    scws = _resolve_scw_ids(scw_input, "SPI")
-
-    formatted_scws = [f"{s}.001" if (len(s) == 12 and not s.endswith(".001")) else s for s in scws]
-    scw_file.write_text("\n".join(formatted_scws) + "\n")
+    end_level = _check_level("--end-level", end_level, SPI_LEVELS)
+    obs_dir = _observation_dir(workdir, og_name)
+    scws = _select_scws(scw_input, "SPI")
 
     target_image = image or config.docker_image
+    _confirm_and_prepare(
+        workdir,
+        obs_dir,
+        scws,
+        clean=clean,
+        interactive=sys.stdin.isatty() and not yes,
+        always_ask=False,
+    )
 
     bash_pipeline = f"""
     set -e

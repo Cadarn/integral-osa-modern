@@ -892,10 +892,10 @@ class IntegralTUI(App):
             scw_input,
             "--og",
             og_name,
+            "--yes",
         ]
 
         if instrument == "ibis":
-            argv.append("--yes")
             if bands and bands != "custom":
                 argv += ["--bands", bands]
             if product_level:

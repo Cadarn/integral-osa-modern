@@ -58,6 +58,13 @@ def archive(tmp_path: Path, monkeypatch) -> Path:
     return root
 
 
+def old_results(tmp_path: Path, instrument: str) -> Path:
+    old = tmp_path / "work" / "obs" / f"obs_{instrument}" / "old.fits"
+    old.parent.mkdir(parents=True)
+    old.write_text("previous results")
+    return old
+
+
 def analyse(tmp_path: Path, instrument: str, *args: str):
     return runner.invoke(
         app,
@@ -116,3 +123,75 @@ def test_impossible_timing_requests_stop_the_run(tmp_path, archive, container, i
     result = analyse(tmp_path, instrument, *args)
     assert result.exit_code == 1
     assert container.commands == []
+
+
+@pytest.mark.parametrize("instrument", INSTRUMENTS)
+@pytest.mark.parametrize(
+    ("scw_input", "args"),
+    [
+        ("009900010010", []),  # not in the archive
+        ("rev:0099", []),  # no such revolution
+        ("rev:abc", []),
+        ("006000020010", ["--end-level", "NONSENSE"]),
+        ("006000020010", ["--og", ".."]),
+    ],
+)
+def test_invalid_input_never_deletes_results(
+    tmp_path, archive, container, instrument, scw_input, args
+):
+    old = old_results(tmp_path, instrument)
+    result = runner.invoke(
+        app, ["analyse", instrument, scw_input, "--workdir", str(tmp_path / "work"), *args]
+    )
+    assert result.exit_code == 1, result.output
+    assert old.exists()
+    assert container.commands == []
+
+
+@pytest.mark.parametrize(
+    ("instrument", "args"),
+    [("ibis", ["--time-step", "0"]), ("ibis", ["--bands", "60-20"]), ("jemx", ["--bands", "x"])],
+)
+def test_invalid_options_never_delete_results(tmp_path, archive, container, instrument, args):
+    old = old_results(tmp_path, instrument)
+    result = analyse(tmp_path, instrument, *args)
+    assert result.exit_code == 1, result.output
+    assert old.exists()
+
+
+@pytest.mark.parametrize("instrument", INSTRUMENTS)
+@pytest.mark.parametrize("answer", [True, False])
+def test_results_are_deleted_only_after_confirmation(
+    tmp_path, archive, container, monkeypatch, instrument, answer
+):
+    old = old_results(tmp_path, instrument)
+    asked = []
+
+    def ask(*args, **kwargs):
+        asked.append(old.exists())
+        return answer
+
+    class Terminal:
+        @staticmethod
+        def isatty():
+            return True
+
+    monkeypatch.setattr(analysis, "Confirm", type("Confirm", (), {"ask": staticmethod(ask)}))
+    monkeypatch.setattr(analysis, "sys", type("Sys", (), {"stdin": Terminal}))
+
+    args = ["--bands", "20-40"] if instrument == "ibis" else []
+    result = analyse(tmp_path, instrument, *args)
+
+    assert result.exit_code == 0, result.output
+    assert asked == [True]  # asked once, while the old results still existed
+    assert old.exists() is not answer
+    assert len(container.commands) == int(answer)
+
+
+@pytest.mark.parametrize("instrument", INSTRUMENTS)
+def test_yes_replaces_results_without_asking(tmp_path, archive, container, instrument):
+    old = old_results(tmp_path, instrument)
+    result = analyse(tmp_path, instrument, "--yes")
+    assert result.exit_code == 0, result.output
+    assert not old.exists()
+    assert (tmp_path / "work" / "scw.list").read_text() == "006000020010.001\n"
