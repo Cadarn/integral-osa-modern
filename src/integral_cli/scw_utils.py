@@ -1,11 +1,12 @@
 """
-Shared Science Window (ScW) ID selection logic, used by both local resolution
-(analysis.py, for running a reduction on already-downloaded data) and remote
-resolution (data_mgr.py, for deciding what to download from HEASARC).
+Backwards-compatibility alias: `integral_cli.scw_utils` *is* `integral.core.scw`.
 
-Backwards-compatibility shim importing from src/integral/core/scw.py.
+The module is aliased, not copied, so there is only one implementation to fix and
+`monkeypatch.setattr(integral_cli.scw_utils, ...)` still patches the code that runs.
 """
 
-from integral.core.scw import filter_pointing_scws, validate_scws_have_data
+import sys
 
-__all__ = ["filter_pointing_scws", "validate_scws_have_data"]
+from integral.core import scw as _impl
+
+sys.modules[__name__] = _impl

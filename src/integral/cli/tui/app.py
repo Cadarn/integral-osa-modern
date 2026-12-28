@@ -907,7 +907,7 @@ class IntegralTUI(App):
         argv = [
             sys.executable,
             "-m",
-            "integral_cli.main",
+            "integral.cli.main",
             "analyse",
             instrument,
             scw_input,

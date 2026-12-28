@@ -55,3 +55,23 @@ def test_standalone_script_shims():
     )
     assert res_dist.returncode == 0
     assert "scw_file" in res_dist.stdout
+
+
+def test_integral_cli_modules_are_aliases_not_copies():
+    """The TUI used to launch stale copies in integral_cli, so fixes never reached it."""
+    import integral.cli.main
+    import integral.cli.tui.app
+    import integral.core.calibration
+    import integral.core.docker
+    import integral.instruments.analysis
+    import integral_cli.analysis
+    import integral_cli.cal_profiles
+    import integral_cli.docker_mgr
+    import integral_cli.main
+    import integral_cli.tui
+
+    assert integral_cli.analysis is integral.instruments.analysis
+    assert integral_cli.cal_profiles is integral.core.calibration
+    assert integral_cli.docker_mgr is integral.core.docker
+    assert integral_cli.tui is integral.cli.tui.app
+    assert integral_cli.main.app is integral.cli.main.app
