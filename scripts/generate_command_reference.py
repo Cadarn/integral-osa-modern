@@ -16,18 +16,10 @@ INTRO = """# Command reference
 Run each command as `uv run integral <command>`. This page is generated from the program's help text by
 `scripts/generate_command_reference.py`, so do not edit it by hand.
 
-!!! warning "Where the help text is wrong or incomplete"
-    - `docker build` fails. Use [plain `docker build`](install.md#2-build-the-osa-image).
-    - `analyse ibis` starts at `DEAD` by default. [Set `--start-level COR`](tutorials/ibis.md#3-run). Being corrected.
-    - `analyse jemx --bands` selects the [wrong energies](tutorials/jemx.md#energy-bands) for most bands. Being corrected.
-    - `analyse spi` [ignores its level options](tutorials/spi.md), and `SPIMODFIT` is not available.
-    - `analyse ibis --time-step` appears to have [no effect](tutorials/ibis.md#spectra-and-light-curves) in standard mode.
-      Being corrected.
-    - `analyse omc` also accepts the level `IMA2`.
-    - `analyse` commands [delete an earlier run](quickstart.md#3-run-the-analysis) with the same `--og` name
-      before asking you to confirm. Being corrected.
-    - `cal prune-master` [damages the master file](calibration.md#commands-that-edit-the-master-file). Being corrected.
-    - Do not use the [`esa-2022` profile](calibration.md#calibration-profiles) yet. Being corrected.
+!!! note "Not yet run end to end"
+    Several `analyse` and `cal` options were corrected recently. They were checked against the OSA parameter files and
+    source code, but not yet by complete OSA runs.
+
 """
 
 

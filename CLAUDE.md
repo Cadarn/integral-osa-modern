@@ -78,8 +78,8 @@ The codebase follows the modern Python `src-layout` centered in `src/integral/` 
   retries live in `http.py`.
 - `calibration.py` — declarative calibration profiles (`CalibrationProfile`, `CalibrationRule`)
   and index filtering engine for historical re-play and modern baselines.
-- `scw.py` — `filter_pointing_scws()`, the pointing-ScW-selection convention (IDs ending `0010`,
-  falling back to all IDs) shared between local and remote resolution.
+- `scw.py` — `filter_pointing_scws()`, the pointing-ScW-selection convention (12th digit `0`; `1` is a slew and
+  `2` is other) shared between local and remote resolution.
 - `batch.py` — partitions Science Window lists into fixed-size JSON batch manifests for distributed
   cloud and Kubernetes batch worker execution.
 
@@ -112,7 +112,7 @@ The codebase follows the modern Python `src-layout` centered in `src/integral/` 
 Used consistently across `analysis.py`, `data_mgr.py`, and `pipeline/scw_distributor.py`:
 a ScW ID is a 12-digit string (e.g. `006000010010`), whose first 4 digits are the revolution
 number (e.g. `0060`). On disk/archive it's suffixed `.001` (e.g. `006000010010.001`). Revolution
-shorthand `rev:0060:10` means "first 10 pointing ScWs (IDs ending `0010`) of revolution 0060".
+shorthand `rev:0060:10` means "first 10 pointing ScWs (12th digit `0`) of revolution 0060".
 
 ### Docker images (`docker/`)
 

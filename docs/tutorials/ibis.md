@@ -14,7 +14,7 @@ uv run integral data download revolution 0060-0062 --count 20 -y
 ```
 
 The `revolution` command accepts one revolution (`0102`), a range (`0060-0065`) or a list
-(`0060,0071,0102-0104`). It downloads the pointing ScWs (IDs ending `0010`) and the attitude, orbit and
+(`0060,0071,0102-0104`). It downloads the pointing ScWs (IDs ending in `0`) and the attitude, orbit and
 revolution files that OSA needs.
 
 Choose the archive with `--mirror`:
@@ -32,20 +32,16 @@ The `rev:0060:20` form covers one revolution. For several, write the IDs to a fi
 ```bash
 ARCHIVE=$(uv run python -c "from integral.core.config import config; print(config.rep_base_prod)")
 for rev in 0060 0061 0062; do
-  ls "$ARCHIVE/scw/$rev" | grep -E '^[0-9]{8}0010\.001$' | sed 's/\.001$//'
+  ls "$ARCHIVE/scw/$rev" | grep -E '^[0-9]{11}0\.001$' | sed 's/\.001$//'
 done > my_scws.txt
 ```
 
 ## 3. Run
 
 ```bash
-uv run integral analyse ibis my_scws.txt --start-level COR \
+uv run integral analyse ibis my_scws.txt \
   --bands "20-40, 40-100" --og three_revs -y
 ```
-
-!!! warning "Set `--start-level COR`"
-    The tool's default is `DEAD`, which skips energy correction and good-time selection. The run may still finish and
-    give plausible but wrong results. OSA's own default is `COR`. This is being corrected.
 
 The run ends at `IMA2`, which makes the mosaic. It uses ISGRI only. Add `--picsit` for PICsIT.
 
@@ -63,11 +59,12 @@ uv run integral view sources work/obs/three_revs/isgri_mosa_res.fits
 
 Use `--end-level SPE` or `--end-level LCR`.
 
-!!! warning "`--time-step` is being corrected"
-    - In the standard mode, `--time-step` sets `IBIS_II_lcr_timeStep`. OSA 11.2 has no parameter of that
-      name, so the option appears to have no effect. The OSA default bin (`ILCR_delta_t`) is 100 s.
-    - With `--timing-mode pif`, the tool does set `ILCR_delta_t`. OSA accepts only 0.1 to 10000 s for
-      it, so shorter bins are not possible this way.
+`--time-step` sets the light-curve bin (`ILCR_delta_t`), from 0.1 to 10000 s. The default is 100 s, as in OSA.
+`--bands` does not change the light-curve bands. OSA has separate `ILCR_*` parameters for those.
 
-    The spectrum and light-curve programs also contain
-    [fixes that are still being tested](../differences_from_osa.md#more-unset-pointers).
+!!! danger "Spectra need HEASoft"
+    OSA calls the HEASoft program `rbnrmf` to rebin the ISGRI response. Our images do not contain HEASoft, so `SPE` and
+    later levels stop after the first spectrum.
+
+With a stand-in response file, the extraction programs ran on four Crab science windows. ARM64 spectra and light curves
+agreed with the official build to within 1% of the statistical error. That tests the extraction, not a complete run.

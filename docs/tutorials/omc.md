@@ -20,10 +20,10 @@ uv run integral analyse omc rev:0102:5 --og crab_omc
 ```
 
 This runs `omc_science_analysis`, which calibrates the images, selects good times and measures source
-fluxes and magnitudes. `--start-level` and `--end-level` set the range. OSA accepts `COR`, `GTI`, `IMA` and
-`IMA2`, although the tool's help text does not list `IMA2`.
+fluxes and magnitudes. `--start-level` and `--end-level` set the range. The levels are `COR`, `GTI`,
+`IMA` and `IMA2`.
 
-The tool does not check for missing OMC data before it starts, unlike for IBIS and JEM-X.
+The tool leaves out science windows that have no OMC data.
 
 ## 3. Look at the results
 

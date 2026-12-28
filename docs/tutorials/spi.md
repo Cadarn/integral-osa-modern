@@ -24,7 +24,7 @@ SPI imaging needs several pointings, so do not use a single ScW.
 ```bash
 ARCHIVE=$(uv run python -c "from integral.core.config import config; print(config.rep_base_prod)")
 mkdir -p work
-ls "$ARCHIVE/scw/0102" | grep -E '^[0-9]{8}0010\.001$' | head -10 \
+ls "$ARCHIVE/scw/0102" | grep -E '^[0-9]{11}0\.001$' | head -10 \
   | sed 's|.*|/data/scw/0102/&/swg.fits[1]|' > work/spi.lst
 ```
 
@@ -62,5 +62,5 @@ background and SPIROS settings, which depend on your observation.
 
 ## Not available
 
-- `spimodfit` is not built. The `SPIMODFIT` level in the tool's help does not work.
+- `spimodfit` is not built.
 - `spiaddobs` is also missing. See [the full list](../differences_from_osa.md#programs-that-are-missing).

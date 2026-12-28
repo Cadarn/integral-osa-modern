@@ -27,7 +27,7 @@ uv run integral data download calibration --ic-trees --instruments ibis,sc,irem
 uv run integral data download revolution 0060 --count 5
 
 # Make an 18-60 keV mosaic
-uv run integral analyse ibis rev:0060:5 --start-level COR --bands 18-60 --og first_run -y
+uv run integral analyse ibis rev:0060:5 --bands 18-60 --og first_run -y
 ```
 
 For x86_64, see [Install](docs/install.md).
@@ -38,7 +38,7 @@ The documentation is in [`docs/`](docs/index.md):
 
 - [Install](docs/install.md) and [Quick start](docs/quickstart.md)
 - Tutorials: [IBIS](docs/tutorials/ibis.md), [JEM-X](docs/tutorials/jemx.md), [OMC](docs/tutorials/omc.md) and
-  [SPI](docs/tutorials/spi.md). Some commands have known problems, described there
+  [SPI](docs/tutorials/spi.md)
 - [Calibration](docs/calibration.md)
 - [Differences from standard OSA](docs/differences_from_osa.md)
 - [Reproducing the paper](docs/reproducing_the_paper.md)

@@ -3,18 +3,10 @@
 Run each command as `uv run integral <command>`. This page is generated from the program's help text by
 `scripts/generate_command_reference.py`, so do not edit it by hand.
 
-!!! warning "Where the help text is wrong or incomplete"
-    - `docker build` fails. Use [plain `docker build`](install.md#2-build-the-osa-image).
-    - `analyse ibis` starts at `DEAD` by default. [Set `--start-level COR`](tutorials/ibis.md#3-run). Being corrected.
-    - `analyse jemx --bands` selects the [wrong energies](tutorials/jemx.md#energy-bands) for most bands. Being corrected.
-    - `analyse spi` [ignores its level options](tutorials/spi.md), and `SPIMODFIT` is not available.
-    - `analyse ibis --time-step` appears to have [no effect](tutorials/ibis.md#spectra-and-light-curves) in standard mode.
-      Being corrected.
-    - `analyse omc` also accepts the level `IMA2`.
-    - `analyse` commands [delete an earlier run](quickstart.md#3-run-the-analysis) with the same `--og` name
-      before asking you to confirm. Being corrected.
-    - `cal prune-master` [damages the master file](calibration.md#commands-that-edit-the-master-file). Being corrected.
-    - Do not use the [`esa-2022` profile](calibration.md#calibration-profiles) yet. Being corrected.
+!!! note "Not yet run end to end"
+    Several `analyse` and `cal` options were corrected recently. They were checked against the OSA parameter files and
+    source code, but not yet by complete OSA runs.
+
 
 INTEGRAL OSA Local Analysis & Container Management CLI
 
@@ -74,7 +66,7 @@ $ integral validate [OPTIONS] {ref_dir} {test_dir}
 
 **Options**:
 
-* `-t, --tol <float>`: Relative difference tolerance for science products  [default: 0.001]
+* `-t, --tol <float>`: Relative difference tolerance for each value  [default: 0.001]
 * `--help`: Show this message and exit.
 
 ## `integral tui`
@@ -192,7 +184,7 @@ $ integral docker package [OPTIONS]
 
 * `-i, --instrument <str>`: Target instrument to package: ibis, jemx, omc, spi, or all  [default: all]
 * `-a, --arch <str>`: Architecture: auto, arm64 (Apple Silicon/Graviton), x86 (Intel/AMD)  [default: auto]
-* `-p, --profile <str>`: Calibration profile: 'latest' (modern dynamic) or 'esa-2022' (legacy testset)  [default: latest]
+* `-p, --profile <str>`: Calibration profile: 'latest' (local archive as it is) or 'esa-2022' (ESA test data baseline; not for SPI)  [default: latest]
 * `-c, --cal-tag <str>`: Explicit calibration label (e.g. ic202505, esa2022, bkg10). Defaults to detected release date.
 * `-r, --registry <str>`: Docker image registry repository prefix (e.g. cadarn/osa or myuser/osa)  [default: cadarn/osa]
 * `-v, --version <str>`: Base OSA version prefix for tags (e.g. 11.2)  [default: 11.2]
@@ -450,7 +442,7 @@ $ integral cal [OPTIONS] COMMAND [ARGS]...
 * `provision`: Provision/pre-build the isolated IC tree...
 * `create`: Create a new calibration profile via...
 * `export`: Export calibration profile definition to...
-* `prune-master`: Prune ic_master_file.fits to resolve DAL...
+* `prune-master`: Limit ic_master_file.fits to some...
 * `restore-master`: Restore ic_master_file.fits from its .bak...
 
 ### `integral cal list`
@@ -543,7 +535,9 @@ $ integral cal export [OPTIONS] {name}
 
 ### `integral cal prune-master`
 
-Prune ic_master_file.fits to resolve DAL error -2004 for partial CALDB downloads.
+Limit ic_master_file.fits to some instruments, to resolve DAL error -2004.
+
+The original is kept beside it as ic_master_file.fits.bak.
 
 **Usage**:
 
@@ -555,7 +549,6 @@ $ integral cal prune-master [OPTIONS]
 
 * `-i, --instruments <str>`: Comma-separated instruments to retain (e.g. 'ibis' or 'ibis,jemx'). Auto-detects if omitted.
 * `-m, --master-file <path>`: Path to ic_master_file.fits. Auto-detects from config or archive if omitted.
-* `--backup / --no-backup`: Create a .bak copy of ic_master_file.fits before pruning.  [default: backup]
 * `--help`: Show this message and exit.
 
 ### `integral cal restore-master`
@@ -613,7 +606,7 @@ $ integral analyse ibis [OPTIONS] [scw_input]
 * `-b, --bands <str>`: Energy band specification in keV: e.g. '18-60' or '20-40, 40-100' (multiple non-overlapping contiguous bands supported). Overrides --e-min/--e-max.
 * `--e-min <str>`: Minimum energy in keV (used if --bands is not set, default: 18)  [default: 18]
 * `--e-max <str>`: Maximum energy in keV (used if --bands is not set, default: 60)  [default: 60]
-* `--start-level <str>`: Pipeline start level (COR, GTI, DEAD, BIN_I, CAT_I, IMA)  [default: DEAD]
+* `--start-level <str>`: Pipeline start level (COR, GTI, DEAD, BIN_I, CAT_I, IMA). Only start after COR to continue an observation group that already has corrected events.  [default: COR]
 * `--end-level <str>`: Pipeline end level override (IMA, IMA2, SPE, LCR)
 * `-i, --image <str>`: Docker image to run (default: config.docker_image)
 * `-w, --workdir <path>`: Working directory for analysis  [default: `<current directory>/work`]
@@ -623,8 +616,7 @@ $ integral analyse ibis [OPTIONS] [scw_input]
 * `--compton / --no-compton`: Enable Compton coincidence analysis (default: disabled)  [default: no-compton]
 * `--clean-mode <int>`: Ghost cleaning mode for deconvolution (OBS1_CleanMode: 0=None, 1=Standard/Ghost cleaning)  [default: 1]
 * `--bright-threshold <float>`: Bright PIF threshold for background calculation (brPifThreshold)  [default: 0.0001]
-* `--time-step <float>`: Lightcurve time step / bin size in seconds (IBIS_II_lcr_timeStep, default: 10.0s)  [default: 10.0]
-* `--timing-mode <str>`: Timing analysis mode: 'standard' (regular lightcurve) or 'pif' (pixel illumination fraction / fast pulsar timing)  [default: standard]
+* `--time-step <float>`: Light-curve time bin in seconds (ILCR_delta_t, 0.1 to 10000, OSA default: 100)  [default: 100.0]
 * `--mosaic / --no-mosaic`: Run multi-ScW mosaicing stage (IMA2)  [default: mosaic]
 * `--clean / --no-clean`: Clean prior observation group directory before run  [default: clean]
 * `--ic-alias <str>`: Instrument calibration alias name in ic_master_file (default: OSA)  [default: OSA]
@@ -648,7 +640,7 @@ $ integral analyse jemx [OPTIONS] {scw_input}
 **Options**:
 
 * `-u, --unit <int>`: JEM-X unit number (1 or 2, default: 1)  [default: 1]
-* `-b, --bands <str>`: Energy band specification in keV: e.g. '3-10', '10-25', or '3-10, 10-25' (converted to JEM-X channels).
+* `-b, --bands <str>`: Energy band specification in keV: e.g. '3-10', '10-25', or '3-10, 10-25'. Converted to the nearest JEM-X channels; the exact range is shown before the run.
 * `--time-step <float>`: Lightcurve time bin size in seconds (LCR_timeStep, default: 4.0s)  [default: 4.0]
 * `--start-level <str>`: Start level (COR, DEAD, BIN_I, IMA, IMA2)  [default: COR]
 * `--end-level <str>`: End level (IMA, IMA2, SPE, LCR)  [default: IMA2]
@@ -657,6 +649,7 @@ $ integral analyse jemx [OPTIONS] {scw_input}
 * `-o, --og <str>`: Observation group name  [default: obs_jemx]
 * `--clean / --no-clean`: Clean prior observation group directory before run  [default: clean]
 * `--ic-alias <str>`: Instrument calibration alias name in ic_master_file (default: OSA)  [default: OSA]
+* `-y, --yes`: Do not ask before replacing existing results
 * `--help`: Show this message and exit.
 
 ### `integral analyse omc`
@@ -675,13 +668,14 @@ $ integral analyse omc [OPTIONS] {scw_input}
 
 **Options**:
 
-* `--start-level <str>`: Start level (COR, IMA)  [default: COR]
-* `--end-level <str>`: End level (COR, IMA)  [default: IMA]
+* `--start-level <str>`: Start level (COR, GTI, IMA, IMA2)  [default: COR]
+* `--end-level <str>`: End level (COR, GTI, IMA, IMA2)  [default: IMA]
 * `-i, --image <str>`: Docker image to run
 * `-w, --workdir <path>`: Working directory for analysis  [default: `<current directory>/work`]
 * `-o, --og <str>`: Observation group name  [default: obs_omc]
 * `--clean / --no-clean`: Clean prior observation group directory before run  [default: clean]
 * `--ic-alias <str>`: Instrument calibration alias name in ic_master_file (default: OSA)  [default: OSA]
+* `-y, --yes`: Do not ask before replacing existing results
 * `--help`: Show this message and exit.
 
 ### `integral analyse spi`
@@ -700,13 +694,13 @@ $ integral analyse spi [OPTIONS] {scw_input}
 
 **Options**:
 
-* `--start-level <str>`: Start level (COR, DEAD, POINT, BKG, SPIROS, SPIMODFIT)  [default: COR]
-* `--end-level <str>`: End level (COR, DEAD, POINT, BKG, SPIROS, SPIMODFIT)  [default: SPIROS]
+* `--end-level <str>`: Last step to run: POINT (pointing definition), BKG (plus energy binning and background) or SPIROS (plus source catalogue and image deconvolution)  [default: SPIROS]
 * `-i, --image <str>`: Docker image to run
 * `-w, --workdir <path>`: Working directory for analysis  [default: `<current directory>/work`]
 * `-o, --og <str>`: Observation group name  [default: obs_spi]
 * `--clean / --no-clean`: Clean prior observation group directory before run  [default: clean]
 * `--ic-alias <str>`: Instrument calibration alias name in ic_master_file (default: OSA)  [default: OSA]
+* `-y, --yes`: Do not ask before replacing existing results
 * `--help`: Show this message and exit.
 
 ## `integral view`

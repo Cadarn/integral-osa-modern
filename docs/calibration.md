@@ -67,21 +67,22 @@ efficiency files (`ISGR_EFFC_MOD`), where `OSA` uses version 2.
 
 | Command | What it does | Backup |
 | --- | --- | --- |
-| `integral data download ...` | Removes entries for index files that name files you do not have, so that OSA does not stop with error -2004 | **None** |
-| `integral cal prune-master` | **Do not use: it damages the file** | `ic_master_file.fits.bak`, unless you already have one |
+| `integral data download ...` | Removes entries for index files that name files you do not have, so that OSA does not stop with error -2004. It tells you what it left out | `ic_master_file.fits.bak` |
+| `integral cal prune-master` | Keeps only the index files for the instruments you name | `ic_master_file.fits.bak` |
 | `integral cal restore-master` | Puts the backup back | Not applicable |
 
-!!! danger "`cal prune-master` is being corrected"
-    The master file has two member tables. This command edits the wrong one: it empties the short table that links to the
-    alias list, and leaves the list of index files as it was. OSA may then be unable to find any alias. If you
-    have run it, use `integral cal restore-master`, or download the file again.
+The tool checks the new file before it replaces the old one, and never overwrites a backup it did not make.
 
-The download step does not change version numbers. Keep your own copy of the original file if you need to prove which
-one you used.
+!!! warning "If you used an earlier version of `cal prune-master`"
+    It edited the wrong table and could leave OSA unable to find any alias. Run `integral cal restore-master`, or
+    download the file again.
+
+The download step does not change version numbers. Keep a checksum of the original file
+if you need to prove which one you used.
 
 ## Calibration profiles
 
-A profile makes a separate copy of the index that hides newer versions of some files. It does not edit your
+A profile makes a separate copy of the index that selects particular versions of some files. It does not edit your
 archive.
 
 ```bash
@@ -93,14 +94,12 @@ uv run integral cal provision esa-2022
 | Built-in profile | Effect |
 | --- | --- |
 | `latest` | No limits |
-| `esa-2022` | ISGRI response matrix at most version 1, ISGRI background at most 7, JEM-X instrument models at most 25 |
+| `esa-2022` | Makes the `OSA` alias use the versions of `IC_11.1_final`, which match the logs of ESA's 2022 IBIS, JEM-X 2 and OMC test runs. SPI is refused, because its test run used a version that alias does not have |
 
 `integral analyse` has no profile option. To use a copy, set `CURRENT_IC` to its directory,
 `~/.integral/cal_profiles/envs/<profile>`.
 
-!!! danger "Do not use `esa-2022` yet"
-    This profile is being corrected. It hides the ISGRI response version (2) and the JEM-X model version (27) that the
-    default `OSA` alias asks for. It also does not set the ISGRI efficiency version, so it does not restore the 2022 IBIS
-    calibration. For older calibration versions, use an alias such as `--ic-alias IC_11.2` with the normal archive.
+!!! warning "Rebuild older copies"
+    Copies of `esa-2022` made with earlier versions of this tool mixed calibration versions. Run `cal provision` again.
 
-We ran `cal list` and `cal show` while writing this page, but not `cal provision`.
+The new profile was checked on a copy of the index, but no OSA run has been made with it yet.

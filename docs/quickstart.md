@@ -29,19 +29,18 @@ complete files are skipped.
 ## 3. Run the analysis
 
 ```bash
-uv run integral analyse ibis rev:0060:5 --start-level COR --bands 18-60 --og first_run -y
+uv run integral analyse ibis rev:0060:5 --bands 18-60 --og first_run -y
 ```
 
-!!! warning "Set `--start-level COR`"
-    The tool's default is `DEAD`, which skips energy correction and good-time selection. The run may still finish and
-    give plausible but wrong results. OSA's own default is `COR`. This is being corrected.
+The run starts with energy correction (`COR`), as OSA does. Earlier versions of this tool started at `DEAD`, which
+skips energy correction and good-time selection. **Repeat any IBIS run made that way.**
 
 `rev:0060:5` means the first five pointing ScWs of revolution 0060 in your archive. The tool drops any
 that have no usable ISGRI events and lists them.
 
-!!! warning "The previous run is deleted"
-    `integral analyse` deletes an existing observation group with the same `--og` name, and does so before it asks you to
-    confirm the run. Use a new name for each run you want to keep. This is being corrected.
+!!! warning "The previous run is replaced"
+    A new run replaces an existing observation group with the same `--og` name. The tool asks first, unless you give
+    `-y`. Use a new name for each run you want to keep.
 
 ## 4. Look at the results
 

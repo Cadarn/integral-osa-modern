@@ -18,13 +18,13 @@ the OSA manuals: the science programs, their parameters and their products are t
 
 | Instrument | OSA program | Native build | Main caution |
 | --- | --- | --- | --- |
-| IBIS | `ibis_science_analysis` | Yes | [Set `--start-level COR`](tutorials/ibis.md#3-run). Fixes to spectra and light curves are still being tested |
-| JEM-X | `jemx_science_analysis` | Yes | `integral analyse jemx --bands` selects the [wrong energies](tutorials/jemx.md#energy-bands) for most bands. This is being corrected |
+| IBIS | `ibis_science_analysis` | Yes | Spectra need HEASoft, which our images do not contain. See [Spectra and light curves](tutorials/ibis.md#spectra-and-light-curves) |
+| JEM-X | `jemx_science_analysis` | Yes | Bands are rounded to [detector channels](tutorials/jemx.md#energy-bands) |
 | OMC | `omc_science_analysis` | Yes | None known |
-| SPI | `spi_science_analysis` | Yes, without `spimodfit` | `integral analyse spi` [ignores its level options](tutorials/spi.md) |
+| SPI | `spi_science_analysis` | Yes, without `spimodfit` | See [what is not available](tutorials/spi.md#not-available) |
 
-The Kubernetes batch files (`k8s/`, `pipeline/runner_scw.sh` and `docker/Dockerfile.batch`) **do not work as
-shipped**. The batch image contains no OSA programs, and the script uses a calibration path and alias that do not exist.
+The Kubernetes batch files (`k8s/`, `pipeline/runner_scw.sh` and `docker/Dockerfile.batch`) **do not work yet**
+and stop with an error. The batch image contains no OSA programs, and workers are not given science windows.
 
 ## How to cite
 

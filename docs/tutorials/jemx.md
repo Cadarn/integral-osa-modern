@@ -31,22 +31,19 @@ uv run integral view sources work/obs/crab_jemx2/jmx2_obs_res.fits
 
 ## Energy bands
 
-!!! danger "`--bands` selects the wrong energies for most bands"
-    OSA selects JEM-X bands by detector channel. The tool's conversion from keV does not match the
-    channel energies in the JEM-X calibration files (`jmx1_rmf_grp_0046.fits` and `jmx2_rmf_grp_0046.fits`):
+OSA selects JEM-X bands by detector channel. `--bands` uses the nearest channels, from the channel energies in the JEM-X
+response files, and shows the exact range before the run:
 
-    | You ask for | You get |
-    | --- | --- |
-    | `3-35` | 3.0–34.9 keV (correct) |
-    | `3-10` | 3.0–6.0 keV |
-    | `10-25` | 6.0–15.0 keV |
-    | `3-25` | two bands, 3.0–10.1 and 10.1–34.9 keV |
-    | `3-10, 10-25` | the same two bands |
-    | any other band, such as `5-15` | too low: 1.9–7.1 keV |
+| You ask for | Channels | You get |
+| --- | --- | --- |
+| `3-10` | 46–128 | 3.04–10.08 keV |
+| `10-25` | 129–196 | 10.08–25.16 keV |
+| `3-35` | 46–223 | 3.04–34.88 keV |
 
-    This is being corrected. Until then, use the default bands or `--bands 3-35`.
+!!! warning "Repeat older runs that used `--bands`"
+    Earlier versions of this tool selected the wrong channels for most bands. For example, `3-10` gave 3–6 keV.
 
-For other bands, run `jemx_science_analysis` yourself. This opens a shell in the container:
+To set channels directly, run `jemx_science_analysis` yourself. This opens a shell in the container:
 
 ```bash
 uv run integral docker run --workdir work
