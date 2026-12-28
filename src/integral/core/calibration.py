@@ -2,23 +2,33 @@
 integral_cli.cal_profiles
 Calibration profile management:
 - Declarative calibration configuration (JSON/dict)
-- Built-in profiles: 'latest' (modern dynamic gold standard) and 'esa-2022' (ISDC testset baseline)
+- Built-in profiles: 'latest' (current calibration) and 'esa-2022' (ESA test data baseline)
 - Profile provisioning and index constraint filtering
 - Interactive profile wizard
 """
 
 import json
 import shutil
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 from astropy.io import fits
 from pydantic import BaseModel, Field
 from rich.console import Console
 
 from integral.core.config import config
-from integral.core.ic_master import filter_master, index_members, restore_master
+from integral.core.ic_master import (
+    alias_versions,
+    filter_master,
+    index_members,
+    original_of,
+    restore_master,
+    set_alias_versions,
+    unresolved_versions,
+)
 
 console = Console()
 
@@ -46,6 +56,18 @@ class CalibrationProfile(BaseModel):
 
     name: str = Field(description="Profile identifier, e.g. 'esa-2022'")
     description: str = Field(description="Summary of the calibration purpose and epoch")
+    alias_source: str | None = Field(
+        default=None,
+        description="Alias in ic_master_file.fits whose versions the OSA alias should use",
+    )
+    expected_versions: dict[str, int] = Field(
+        default_factory=dict,
+        description="Versions the OSA alias must have, by alias table column; a mismatch is an error",
+    )
+    unsupported: dict[str, str] = Field(
+        default_factory=dict,
+        description="Instruments this profile must not be used for, with the reason",
+    )
     rules: list[CalibrationRule] = Field(default_factory=list)
 
 
@@ -56,31 +78,28 @@ BUILTIN_PROFILES: dict[str, CalibrationProfile] = {
         description="Modern Gold Standard: unconstrained dynamic IC archive from NASA/HEASARC",
         rules=[],
     ),
+    # The logs of ESA's reference run (OSA test data, March 2022) name the calibration files used.
+    # IC_11.1_final is the only alias of the current master that gives those versions for IBIS, and
+    # it also gives those for JEM-X 2. Newer files exist beside the old ones, so an alias is all it
+    # takes; removing index rows would leave the OSA alias pointing at versions that are gone.
     "esa-2022": CalibrationProfile(
         name="esa-2022",
-        description="Official ESA/ISDC 2022 Testdata Baseline (pins IBIS RMF 0035, BKG v7, JMX2 IMOD 0382)",
-        rules=[
-            CalibrationRule(
-                index="ISGR-RMF.-RSP-IDX.fits",
-                max_version=1,
-                description="Pins ISGRI response matrix to Version 1 (isgr_rmf_rsp_0035.fits)",
-            ),
-            CalibrationRule(
-                index="ISGR-BACK-BKG-IDX.fits",
-                max_version=7,
-                description="Pins ISGRI background models to Version <= 7 (isgr_back_bkg_0007.fits)",
-            ),
-            CalibrationRule(
-                index="JMX2-IMOD-GRP-IDX.fits",
-                max_version=25,
-                description="Pins JEM-X 2 instrument model to Version <= 25 (jmx2_imod_grp_0382.fits)",
-            ),
-            CalibrationRule(
-                index="JMX1-IMOD-GRP-IDX.fits",
-                max_version=25,
-                description="Pins JEM-X 1 instrument model to Version <= 25",
-            ),
-        ],
+        description="ESA/ISDC 2022 test data baseline for IBIS, JEM-X and OMC: the OSA alias uses "
+        "the versions of IC_11.1_final (IBIS RMF 0035, effective area v1, BKG v7, JMX2 IMOD 0382)",
+        alias_source="IC_11.1_final",
+        expected_versions={
+            "IBIS_VETO_MOD": 25,
+            "ISGR_BACK_BKG": 7,
+            "ISGR_EFFC_MOD": 1,
+            "ISGR_GNRL_BTI": 22,
+            "ISGR_RISE_MOD": 4,
+            "ISGR_RMF_RSP": 1,
+            "JMX2_GNRL_BTI": 32,
+            "JMX2_IMOD_GRP": 25,
+        },
+        unsupported={
+            "spi": "ESA's SPI reference run used SPI_GNRL_BTI version 8, but IC_11.1_final gives 9"
+        },
     ),
 }
 
@@ -130,62 +149,82 @@ def provision_profile_tree(profile: CalibrationProfile, base_archive: Path | Non
     Returns the directory path that should be mounted/used as CURRENT_IC.
     """
     archive = base_archive or config.current_ic
-    if profile.name == "latest" and not profile.rules:
+    if not profile.rules and not profile.alias_source and not profile.expected_versions:
         # Standard unconstrained archive
         return archive
 
-    cal_cache_dir = get_profiles_dir() / "envs" / profile.name
-    idx_target = cal_cache_dir / "idx" / "ic"
-    idx_target.mkdir(parents=True, exist_ok=True)
-
-    # Symlink ic and cat from base archive to avoid duplicating multi-gigabyte data
-    ic_link = cal_cache_dir / "ic"
-    cat_link = cal_cache_dir / "cat"
-    if not ic_link.exists() and (archive / "ic").exists():
-        ic_link.symlink_to(archive / "ic")
-    if not cat_link.exists() and (archive / "cat").exists():
-        cat_link.symlink_to(archive / "cat")
-
-    # Copy master file and index files
+    archive = archive.resolve()
     source_idx = archive / "idx" / "ic"
-    if not source_idx.exists():
+    if not source_idx.is_dir():
         raise FileNotFoundError(f"Source index directory {source_idx} not found.")
 
-    for f in source_idx.glob("*.fits"):
-        shutil.copy2(f, idx_target / f.name)
+    # Build in a new folder and swap it in when complete, so nothing of an older build remains.
+    target = get_profiles_dir() / "envs" / profile.name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    build = Path(tempfile.mkdtemp(dir=target.parent, prefix=f".{profile.name}."))
+    try:
+        # Link ic and cat instead of copying many gigabytes
+        for name in ("ic", "cat"):
+            if (archive / name).exists():
+                (build / name).symlink_to(archive / name)
 
-    # Apply rules
-    for rule in profile.rules:
-        idx_file = idx_target / rule.index
-        if not idx_file.exists():
-            continue
+        idx = build / "idx" / "ic"
+        idx.mkdir(parents=True)
+        for f in source_idx.glob("*-IDX.fits"):
+            shutil.copy2(f, idx / f.name)
+        master = idx / "ic_master_file.fits"
+        shutil.copy2(original_of(source_idx / "ic_master_file.fits"), master)
 
-        try:
-            with fits.open(idx_file, mode="update") as hdul:
-                hdu1: Any = hdul[1] if len(hdul) > 1 else None
-                if hdu1 is not None and hdu1.data is not None:
-                    data = hdu1.data
-                    mask = None
+        for rule in profile.rules:
+            _apply_rule(rule, idx / rule.index)
+        if profile.alias_source:
+            set_alias_versions(master, "OSA", alias_versions(master, profile.alias_source))
+        _check_profile(profile, idx, alias_versions(master, "OSA"))
 
-                    if "VERSION" in data.names:
-                        if rule.max_version is not None:
-                            mask = data["VERSION"] <= rule.max_version
-                        elif rule.exact_version is not None:
-                            mask = data["VERSION"] == rule.exact_version
+        build.chmod(0o755)
+        if target.exists():
+            shutil.rmtree(target)
+        build.rename(target)
+    finally:
+        shutil.rmtree(build, ignore_errors=True)
+    return target
 
-                    if rule.override_target and "MEMBER_LOCATION" in data.names:
-                        target_mask = [
-                            rule.override_target in str(loc) for loc in data["MEMBER_LOCATION"]
-                        ]
-                        mask = target_mask if mask is None else (mask & target_mask)
 
-                    if mask is not None:
-                        hdu1.data = data[mask]
-                        hdul.flush()
-        except Exception as err:
-            console.print(f"[dim yellow]Warning: could not filter {rule.index}: {err}[/dim yellow]")
+def _apply_rule(rule: CalibrationRule, index_file: Path) -> None:
+    """Remove the rows of an index file that a rule does not allow."""
+    if not index_file.exists():
+        raise FileNotFoundError(f"Rule for {rule.index}: there is no such index file.")
+    with fits.open(index_file, mode="update") as hdul:
+        table: Any = hdul[1]
+        data = table.data
+        keep = np.ones(len(data), dtype=bool)
+        if rule.max_version is not None:
+            keep &= data["VERSION"] <= rule.max_version
+        if rule.exact_version is not None:
+            keep &= data["VERSION"] == rule.exact_version
+        if rule.override_target:
+            keep &= np.array([rule.override_target in str(loc) for loc in data["MEMBER_LOCATION"]])
+        if not keep.any():
+            raise ValueError(f"Rule for {rule.index}: no version is left.")
+        if not keep.all():
+            table.data = data[keep]
 
-    return cal_cache_dir
+
+def _check_profile(profile: CalibrationProfile, idx_dir: Path, versions: dict[str, int]) -> None:
+    """Fail unless the OSA alias has the expected versions and every one of them is available."""
+    problems = [
+        f"{column} is version {versions.get(column)}, expected {expected}"
+        for column, expected in profile.expected_versions.items()
+        if versions.get(column) != expected
+    ]
+    # Calibration files that are not downloaded are a different problem, reported when packaging.
+    problems += [p for p in unresolved_versions(idx_dir, versions) if " is not in " in p]
+    if problems:
+        raise ValueError(
+            f"Calibration profile '{profile.name}' is not consistent with this archive, so OSA would "
+            f"use the wrong calibration or stop: {'; '.join(problems)}. Set alias_source to an alias "
+            "that asks for the versions you want (see `integral cal show esa-2022`)."
+        )
 
 
 # Start of the index file names each instrument needs. GNRL and INTL live in ic/sc, IREM in ic/irem.

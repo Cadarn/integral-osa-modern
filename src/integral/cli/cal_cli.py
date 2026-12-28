@@ -22,7 +22,7 @@ from integral.core.calibration import (
     restore_ic_master,
     save_user_profile,
 )
-from integral.core.ic_master import backup_path
+from integral.core.ic_master import backup_path, index_column_file
 
 console = Console()
 cal_app = typer.Typer(help="Manage calibration profiles and historical replay environments")
@@ -60,7 +60,18 @@ def show_cmd(name: str = typer.Argument(..., help="Name of calibration profile t
     table.add_column("Constraint", style="magenta")
     table.add_column("Description", style="white")
 
-    if not prof.rules:
+    if prof.alias_source:
+        table.add_row(
+            "ic_master_file.fits",
+            f"OSA alias = {prof.alias_source}",
+            "The OSA alias uses the versions of this alias",
+        )
+    for column, version in prof.expected_versions.items():
+        table.add_row(index_column_file(column), f"checked: VERSION == {version}", "")
+    for instrument, reason in prof.unsupported.items():
+        table.add_row(instrument.upper(), "[red]not supported[/red]", reason)
+
+    if not prof.rules and not prof.alias_source:
         table.add_row("None", "Unconstrained", "Default dynamic archive")
     else:
         for r in prof.rules:
@@ -87,7 +98,11 @@ def provision_cmd(name: str = typer.Argument(..., help="Name of calibration prof
         raise typer.Exit(code=1)
 
     with console.status(f"[cyan]Provisioning IC tree for '{prof.name}'...[/cyan]"):
-        path = provision_profile_tree(prof)
+        try:
+            path = provision_profile_tree(prof)
+        except (OSError, ValueError) as e:
+            console.print(f"[bold red]Error: {e}[/bold red]")
+            raise typer.Exit(code=1)
 
     console.print(
         f"[bold green]✓ Calibration environment provisioned at:[/bold green] [cyan]{path}[/cyan]"
@@ -118,8 +133,14 @@ def create_cmd(
     prof_name = name or Prompt.ask("Profile name (e.g. 'flight-model-2015')")
     desc = Prompt.ask("Description of this calibration profile")
 
+    alias = Prompt.ask(
+        "Alias whose versions to use (e.g. 'IC_11.1_final'; empty keeps the current OSA alias)",
+        default="",
+    )
+
+    # The rules below only remove versions. They must leave the ones that the alias asks for.
     rules = []
-    if Confirm.ask("Pin IBIS/ISGRI response matrix (ISGR-RMF)?", default=True):
+    if Confirm.ask("Pin IBIS/ISGRI response matrix (ISGR-RMF)?", default=False):
         max_v = int(Prompt.ask("  Maximum ISGR-RMF version integer", default="1"))
         rules.append(
             CalibrationRule(
@@ -129,7 +150,7 @@ def create_cmd(
             )
         )
 
-    if Confirm.ask("Pin IBIS/ISGRI background model (ISGR-BACK-BKG)?", default=True):
+    if Confirm.ask("Pin IBIS/ISGRI background model (ISGR-BACK-BKG)?", default=False):
         max_v = int(Prompt.ask("  Maximum ISGR-BACK-BKG version integer", default="7"))
         rules.append(
             CalibrationRule(
@@ -139,7 +160,7 @@ def create_cmd(
             )
         )
 
-    if Confirm.ask("Pin JEM-X Instrument Models (JMX-IMOD)?", default=True):
+    if Confirm.ask("Pin JEM-X Instrument Models (JMX-IMOD)?", default=False):
         max_v = int(Prompt.ask("  Maximum JEM-X IMOD version integer", default="25"))
         rules.append(
             CalibrationRule(
@@ -156,7 +177,9 @@ def create_cmd(
             )
         )
 
-    prof = CalibrationProfile(name=prof_name, description=desc, rules=rules)
+    prof = CalibrationProfile(
+        name=prof_name, description=desc, alias_source=alias or None, rules=rules
+    )
     saved = save_user_profile(prof)
     console.print(
         f"[bold green]✓ Profile '{prof.name}' created with {len(rules)} rules: {saved}[/bold green]"
