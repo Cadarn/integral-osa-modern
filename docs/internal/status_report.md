@@ -1,5 +1,8 @@
 # INTEGRAL OSA Modernisation — Project Status & Handover Report
 
+> **Working note, not user documentation.** Any speed, cost, agreement or significance figures here that compare
+> ARM64 with x86_64 used OSA 11.2 against OSA 11.0. Do not quote them.
+
 **Date**: 2 September 2026
 **Status**: Native ARM64 recompilation complete and verified | Cloud batch scaffolding scoped, not yet wired up
 **Target Environment**: Apple Silicon (macOS ARM64) & Kubernetes Cloud Batch

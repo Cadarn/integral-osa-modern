@@ -1,5 +1,8 @@
 # Modern Calibration Specification & Latest IC Baseline Manifest
 
+> **Working note, not user documentation.** Superseded by [Calibration](../calibration.md). JEM-X instrument model
+> version 25 is not the 11.2 default for the `OSA` alias: the original file has 27.
+
 ## 1. Executive Summary
 
 This document defines the **Modern Calibration Baseline** (Alias: `OSA`, Row 2 of `idx/ic/ic_master_file.fits`) used for contemporary INTEGRAL scientific analysis and next-generation benchmark datasets.

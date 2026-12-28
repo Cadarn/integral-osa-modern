@@ -1,5 +1,8 @@
 # Benchmarking INTEGRAL High-Energy Astrophysics in the Cloud: AWS Graviton3 (ARM64) vs. Intel Xeon (x86_64)
 
+> **Working note, not user documentation.** Any speed, cost, agreement or significance figures here that compare
+> ARM64 with x86_64 used OSA 11.2 against OSA 11.0. Do not quote them.
+
 ## Executive Summary
 
 For over two decades, high-energy astrophysics pipelines have been tethered to x86_64 hardware architectures. ESA's Off-line Scientific Analysis (OSA 11.2) software—a foundational Fortran, C, and C++ suite used to process data from the **INTEGRAL** gamma-ray observatory—has historically run on Intel/AMD platforms.

@@ -1,5 +1,8 @@
 # INTEGRAL OSA Modernisation — Multi-Machine Task Tracker & Handover Guide
 
+> **Working note, not user documentation.** Any speed, cost, agreement or significance figures here that compare
+> ARM64 with x86_64 used OSA 11.2 against OSA 11.0. Do not quote them.
+
 **Last Updated**: 5 September 2026  
 **Current Active Branch**: `feature/phase-a-validation-suite`  
 **Benchmarked Reference Hosts**:

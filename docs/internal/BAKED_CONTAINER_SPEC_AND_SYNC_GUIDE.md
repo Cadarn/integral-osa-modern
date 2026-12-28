@@ -1,5 +1,12 @@
 # Specification: Dedicated Instrument Containers & Cloud Data Synchronization
 
+> **Working note, not user documentation.** Any speed, cost, agreement or significance figures here that compare
+> ARM64 with x86_64 used OSA 11.2 against OSA 11.0. Do not quote them.
+>
+> The explanations of the source patches here are partly wrong: the pointer faults are not specific to ARM64, the
+> mosaic crash was not caused by the stack, and the speed of the IBIS tools does not come from vector instructions. Use
+> [Differences from standard OSA](../differences_from_osa.md) instead.
+
 **Status:** Approved Architectural Blueprint  
 **Target Releases:** `cadarn/osa:11.2-ibis-arm64`, `cadarn/osa:11.2-ibis-amd64`, `cadarn/osa:11.2-jemx-arm64`, etc.  
 **Applicability:** Local Apple Silicon (macOS), AWS EC2 (Graviton3 / x86_64), Slurm HPC, Kubernetes batch.

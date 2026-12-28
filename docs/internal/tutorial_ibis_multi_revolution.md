@@ -1,5 +1,8 @@
 # Tutorial: Fetching and analysing multiple revolutions of IBIS/ISGRI data
 
+> **Working note, not user documentation.** Any speed, cost, agreement or significance figures here that compare
+> ARM64 with x86_64 used OSA 11.2 against OSA 11.0. Do not quote them.
+
 This guide shows how to use the `integral` CLI to:
 
 1. download IBIS/ISGRI Science Windows (ScWs) from **several revolutions**, plus the calibration

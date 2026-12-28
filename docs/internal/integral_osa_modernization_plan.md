@@ -1,5 +1,8 @@
 # Implementation Plan: INTEGRAL OSA Optimization (Native ARM64, Cloud Scale-Out & `uv` Python Management)
 
+> **Working note, not user documentation.** Any speed, cost, agreement or significance figures here that compare
+> ARM64 with x86_64 used OSA 11.2 against OSA 11.0. Do not quote them.
+
 > **Superseded.** This is the original design document and is kept for historical context only —
 > the directory layout, filenames, and entry points it describes (`osa-docker/`, `osa-run`,
 > `fetch-integral-data.py`, `integral-batch`) don't match what was actually built (`docker/`,

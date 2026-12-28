@@ -1,5 +1,8 @@
 # Full-Mission INTEGRAL/OSA Cloud Economics & High-Throughput Processing Plan
 
+> **Working note, not user documentation.** Any speed, cost, agreement or significance figures here that compare
+> ARM64 with x86_64 used OSA 11.2 against OSA 11.0. Do not quote them.
+
 ## 1. Executive Summary
 
 This document outlines the cloud infrastructure architecture, operational strategy, execution timeline, and cost model for reducing the entire 22-year archival science legacy of the **INTEGRAL** space observatory using the modernized **OSA 11.2** containerized analysis pipeline.

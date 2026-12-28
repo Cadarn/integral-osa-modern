@@ -1,4 +1,11 @@
 # Native ARM64 Compilation of the INTEGRAL/IBIS OSA 11.2 Analysis Pipeline:
+
+> **Working note, not user documentation.** Any speed, cost, agreement or significance figures here that compare
+> ARM64 with x86_64 used OSA 11.2 against OSA 11.0. Do not quote them.
+>
+> The explanations of the source patches here are partly wrong: the pointer faults are not specific to ARM64, the
+> mosaic crash was not caused by the stack, and the speed of the IBIS tools does not come from vector instructions. Use
+> [Differences from standard OSA](../differences_from_osa.md) instead.
 ## Technical Challenges, Solutions, and Performance on Apple Silicon
 ### Draft for submission to MNRAS Techniques & Instrumentation
 
@@ -81,7 +88,7 @@ sed -i 's/-Wcharacter-truncation/-Wcharacter-truncation -fallow-argument-mismatc
     support-sw/makefiles/ac_stuff/configure
 ```
 
-### 3.3 Reserved Fortran Label in isdcmath
+### 3.3 Undeclared `error_0` in isdcmath (the "reserved label" explanation below is wrong)
 
 **Symptom:** Compilation of `support-sw/isdcmath/zpan_minimizing.f90` failed with:
 
@@ -200,7 +207,7 @@ Error_1: Can not create the observation group data structure! og_ibis.fits
 Error_2: Task og_create terminating with status -1001
 ```
 
-**Root Cause:** The cfitsio library bundled with OSA 11.2 (version 2.x, circa 2002) contains a compile-time machine detection block in `support-sw/cfitsio/fitsio2.h` that uses C preprocessor conditionals to set `BYTESWAPPED` and `MACHINE` macros. The relevant block is:
+**Root Cause:** The cfitsio library bundled with OSA 11.2 (version 3.02) contains a compile-time machine detection block in `support-sw/cfitsio/fitsio2.h` that uses C preprocessor conditionals to set `BYTESWAPPED` and `MACHINE` macros. The relevant block is:
 
 ```c
 #elif defined(__ia64__) || defined(__x86_64__)
@@ -391,7 +398,7 @@ The following patches were applied to the OSA 11.2 source tree in sequence. All 
 |---|---------|-------------|------------------------|
 | 1 | `*/config.guess`, `*/config.sub` | Replace with host `autotools-dev` versions | Outdated platform detection (AArch64) |
 | 2 | `support-sw/makefiles/ac_stuff/configure{,.in}` | Add `-fallow-argument-mismatch -finit-local-zero` & `-fdefault-integer-8` for `aarch64` | Fortran type mismatches & 64-bit integer ABI |
-| 3 | `support-sw/isdcmath/zpan_minimizing.f90` | `sed -i 's/error_0/13/g'` | F95 reserved label identifier conflict |
+| 3 | `support-sw/isdcmath/zpan_minimizing.f90` | `sed -i 's/error_0/13/g'` | Undeclared log severity in a stub routine |
 | 4 | `support-sw/cfitsio/fitsio2.h` | Add `defined(__aarch64__)` to 64-bit byteswapped machine check | Runtime FITS endianness detection failure |
 | 5 | `support-sw/isdcroot/ISDCLimits.h` | Prepend `typedef unsigned char uchar; ...` block | Missing BSD unsigned integer typedefs |
 | 6 | `support-sw/dal3ibis/dal3ibis_calib*.{c,h}` | `sed -i 's/^inline //g'` | C99 inline One Definition Rule (ODR) |

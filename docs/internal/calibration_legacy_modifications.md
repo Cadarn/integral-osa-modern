@@ -1,5 +1,8 @@
 # Calibration Management & Historic Analysis Guide: Modifying `ic_master_file.fits`
 
+> **Working note, not user documentation.** Superseded by [Calibration](../calibration.md). JEM-X instrument model
+> version 25 is not the 11.2 default for the `OSA` alias: the original file has 27.
+
 ## 1. Overview of the INTEGRAL Calibration Architecture
 
 In the INTEGRAL Off-line Scientific Analysis (OSA) system, Instrument Characteristics (IC) calibration files are resolved hierarchically:

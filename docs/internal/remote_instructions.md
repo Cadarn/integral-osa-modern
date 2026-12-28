@@ -1,5 +1,8 @@
 # INTEGRAL OSA 11.2: Remote Linux Benchmark & Validation Guide
 
+> **Working note, not user documentation.** Any speed, cost, agreement or significance figures here that compare
+> ARM64 with x86_64 used OSA 11.2 against OSA 11.0. Do not quote them.
+
 This is a complete, self-contained guide to set up a clean Linux host (x86_64 or ARM64), stage the scientific data, and run both **Phase A** (multi-instrument verification against official ESA test data) and **Phase B** (Rev 0060 IBIS/ISGRI 18–60 keV scaling benchmarks up to `IMA2`).
 
 ---
@@ -81,7 +84,7 @@ mkdir -p ~/experiments
 cd ~/experiments
 
 # Clone repo
-git clone https://github.com/adamboche/integral-osa-modern.git
+git clone https://github.com/Cadarn/integral-osa-modern.git
 cd ~/experiments/integral-osa-modern
 
 # Install Python dependencies in an isolated Linux virtualenv
@@ -128,16 +131,16 @@ ARCHIVE_DIR="$HOME/experiments/integral_data_archive"
 mkdir -p "$ARCHIVE_DIR/scw/0060" "$ARCHIVE_DIR/aux/adp/0060.001" "$ARCHIVE_DIR/aux/adp/ref"
 
 # 1. Sync CALDB (IC trees, master index, catalogs)
-aws s3 sync s3://your-bucket-name/caldb/ "$ARCHIVE_DIR/" --exclude "*.log"
+aws s3 sync s3://$INTEGRAL_S3_BUCKET/caldb/ "$ARCHIVE_DIR/" --exclude "*.log"
 
 # 2. Sync Rev 0060 auxiliary attitude data
-aws s3 sync s3://your-bucket-name/rev0060/data/aux/ "$ARCHIVE_DIR/aux/"
+aws s3 sync s3://$INTEGRAL_S3_BUCKET/rev0060/data/aux/ "$ARCHIVE_DIR/aux/"
 
 # 3. Sync global reference tables (clock resets, ephemerides, leap seconds)
-aws s3 sync s3://your-bucket-name/aux/adp/ref/ "$ARCHIVE_DIR/aux/adp/ref/"
+aws s3 sync s3://$INTEGRAL_S3_BUCKET/aux/adp/ref/ "$ARCHIVE_DIR/aux/adp/ref/"
 
 # 4. Sync Rev 0060 Science Windows & revolution index
-aws s3 sync s3://your-bucket-name/rev0060/data/scw/0060/ "$ARCHIVE_DIR/scw/0060/"
+aws s3 sync s3://$INTEGRAL_S3_BUCKET/rev0060/data/scw/0060/ "$ARCHIVE_DIR/scw/0060/"
 ```
 
 #### Option B: Rsync directly from another machine

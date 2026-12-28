@@ -1,5 +1,12 @@
 # Architectural Porting & Pipeline Stability Guide: Migrating INTEGRAL/OSA 11.2 from x86_64 to ARM64
 
+> **Working note, not user documentation.** Any speed, cost, agreement or significance figures here that compare
+> ARM64 with x86_64 used OSA 11.2 against OSA 11.0. Do not quote them.
+>
+> The explanations of the source patches here are partly wrong: the pointer faults are not specific to ARM64, the
+> mosaic crash was not caused by the stack, and the speed of the IBIS tools does not come from vector instructions. Use
+> [Differences from standard OSA](../differences_from_osa.md) instead.
+
 ## Executive Summary
 
 This document provides a comprehensive technical record of the porting and stabilization of the ESA INTEGRAL Off-line Scientific Analysis (OSA 11.2) pipeline from legacy x86_64 Linux (CentOS 7, GCC 4.8.5) to modern 64-bit ARM architecture (Linux AArch64 / Apple Silicon / AWS Graviton, Ubuntu 22.04 LTS, GCC 11/13).
@@ -121,7 +128,7 @@ exists & size > 50KB}
 ```
 
 ### 2.1 Tier 1: Pre-Flight Archive Guard (Python Layer)
-Implemented in [`src/integral/core/scw.py`](file:///Users/abh/science/integral-cloud-analysis/src/integral/core/scw.py) and integrated into all high-level analysis routines:
+Implemented in [`src/integral/core/scw.py`](../../src/integral/core/scw.py) and integrated into all high-level analysis routines:
 
 ```python
 def validate_scws_have_data(
@@ -202,7 +209,7 @@ Astrophysics code written in Fortran 77/90 and legacy C in the early 2000s frequ
 #### 1.3 Stack Allocation Bounds
 - **Diagnostic / Symptom**: Instant `SIGSEGV` on procedure invocation when allocating large 2D coordinate transformation arrays on the stack.
 - **Root Cause**: Modern gfortran allocates arrays without the `SAVE` attribute directly on the thread stack. A single large array (e.g. 2048 x 2048 single-precision floats = 16 MB) exceeds the default 8 MB Linux user stack.
-- **Applied Fix**: Added `-fmax-stack-var-size=32768` to force all temporary arrays larger than 32 KB onto the heap, coupled with setting `ulimit -s unlimited` in execution wrappers.
+- **Applied Fix**: Added `-fmax-stack-var-size=32768` to put fixed-size local arrays larger than 32 KB in static memory (not on the heap), coupled with setting `ulimit -s unlimited` in execution wrappers.
 
 ---
 
@@ -239,7 +246,7 @@ OSA's build system and third-party libraries contained hardcoded hardware checks
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
   Error: Task og_create terminating with status -1001
   ```
-- **Root Cause**: OSA bundles an internal version of `cfitsio` (v2.x). Its architecture check in `fitsio2.h` only recognized x86_64 and IA-64:
+- **Root Cause**: OSA bundles an internal version of `cfitsio` (3.02). Its architecture check in `fitsio2.h` only recognized x86_64 and IA-64:
   ```c
   #elif defined(__ia64__) || defined(__x86_64__)
   #define BYTESWAPPED TRUE

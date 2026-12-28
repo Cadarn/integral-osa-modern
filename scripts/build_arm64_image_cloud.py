@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 import boto3
+from aws_settings import require
 from botocore.exceptions import ClientError
 from rich.console import Console
 from rich.panel import Panel
@@ -28,11 +29,11 @@ from rich.progress import Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
 console = Console()
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-S3_BUCKET = "your-bucket-name"
+S3_BUCKET = require("INTEGRAL_S3_BUCKET")
 REGION = "us-east-1"
 AMI_ID = "ami-08bb9a392e39dc6e6"  # AL2023 ARM64 in us-east-1
 INSTANCE_TYPE = "c7g.2xlarge"  # 8 vCPUs Graviton3, 16 GB RAM
-IAM_PROFILE = "IntegralCloudBenchmarkProfile"
+IAM_PROFILE = require("INTEGRAL_IAM_PROFILE")
 SSM_PARAM_NAME = "/integral/dockerhub_token"
 
 

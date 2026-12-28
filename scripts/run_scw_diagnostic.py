@@ -15,10 +15,11 @@ import base64
 import gzip
 
 import boto3
+from aws_settings import network_and_role, require
 
 AMI_ARM64 = "ami-08bb9a392e39dc6e6"
 IMAGE = "cadarn/osa:11-native-arm64"
-S3_BUCKET = "your-bucket-name"
+S3_BUCKET = require("INTEGRAL_S3_BUCKET")
 
 USER_DATA = f"""#!/bin/bash
 set -euxo pipefail
@@ -115,8 +116,7 @@ def main():
         MaxCount=1,
         UserData=base64.b64encode(compressed).decode("ascii"),
         InstanceInitiatedShutdownBehavior="terminate",
-        SubnetId="your-subnet-id",
-        IamInstanceProfile={"Name": "IntegralCloudBenchmarkProfile"},
+        **network_and_role(),
         BlockDeviceMappings=[
             {
                 "DeviceName": "/dev/xvda",

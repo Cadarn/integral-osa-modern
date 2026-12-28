@@ -1,5 +1,8 @@
 # Technical Roadmap: Benchmarking, Cloud Scale-Out, and a GUI
 
+> **Working note, not user documentation.** Any speed, cost, agreement or significance figures here that compare
+> ARM64 with x86_64 used OSA 11.2 against OSA 11.0. Do not quote them.
+
 **Status**: proposal for discussion — no code from this document has been implemented yet.
 **Related reading**: `docs/status_report.md` (current state), `docs/technical_rebuild_arm64.md`
 (the native ARM64 build and its existing single-run benchmark).

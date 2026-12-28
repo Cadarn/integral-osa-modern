@@ -5,7 +5,7 @@
 # Patch summary:
 #   1. dal3ibis: remove 'inline' from C function definitions (GNU89 inline semantics removed)
 #   2. ISDCLimits.h: add uchar/uint/ulong/ushort typedefs (not in glibc on aarch64)
-#   3. zpan_minimizing.f90: rename label error_0 -> 13 (reserved keyword in gfortran)
+#   3. zpan_minimizing.f90: replace the log severity error_0 with the number 13
 #   4. ISDCmain.cxx: remove throw(ISDCException) spec (illegal in C++17)
 #   5. Copy *.cxx into /opt/osa/include/ so ibis_science_analysis.C can #include "ISDCmain.cxx"
 #   6. Fortran: -fallow-argument-mismatch for legacy argument mismatches
@@ -82,7 +82,8 @@ RUN sed -i 's/-Wcharacter-truncation/-Wcharacter-truncation -fallow-argument-mis
 
 
 
-# Patch 3: Fix reserved label 'error_0' in zpan_minimizing.f90
+# Patch 3: error_0 is a log severity that is not declared here. It is only used in a placeholder
+# routine (E04UCF), so this does not affect results.
 RUN sed -i 's/error_0/13/g' /src/osa/support-sw/isdcmath/zpan_minimizing.f90
 
 # Patch 7: Add AArch64 (ARM64) little-endian machine detection to bundled cfitsio
@@ -93,8 +94,8 @@ RUN sed -i 's/#elif defined(__ia64__)  || defined(__x86_64__)/#elif defined(__aa
 
 # Patch 8: Nullify local and module pointers in IBIS imaging, spectral, and lightcurve routines
 # In Fortran 90, unallocated pointers have undefined association status.
-# Under gfortran on aarch64, associated() evaluates true on uninitialized stack/BSS
-# addresses, causing deallocate() to call free() on garbage pointers (munmap_chunk / SEGV).
+# associated() can then return true, so deallocate() frees a garbage address and the program
+# crashes. This can happen on any processor. See docs/differences_from_osa.md.
 RUN sed -i '/procName = '\''CleanStaInit'\''/a \ \ nullify(distance, pomx, pomy, order)' \
         /src/osa/analysis-sw/ibis/ii_pif/ii_pif_init.f90 && \
     sed -i '/procName= '\''II_PIF_CONTROL '\''/a \ \ nullify(InScwCat, InSimCat, InSourceList, cleanParTab, Duration)\n  nullify(Rmask, Maskp, SourceModel, InCatAlpha, InCatDelta)\n  nullify(InCatId, InCatName, InCatFlux, point_rot_mat)\n  nullify(pointing_table, Shd, DeadZonePattern, DetActivePixels)' \

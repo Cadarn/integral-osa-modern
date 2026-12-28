@@ -1,5 +1,8 @@
 # INTEGRAL Off-line Scientific Analysis (OSA) Modern Containers
 
+> **Working note, not user documentation.** Any speed, cost, agreement or significance figures here that compare
+> ARM64 with x86_64 used OSA 11.2 against OSA 11.0. Do not quote them.
+
 Modernized, high-performance container images for ESA's **INTEGRAL Off-line Scientific Analysis (OSA 11.2)** pipeline, built for modern cloud and local compute architectures (**ARM64 / Apple Silicon / AWS Graviton** and **x86_64 / AMD64**).
 
 Official Project Repository: [Cadarn/integral-osa-modern](https://github.com/Cadarn/integral-osa-modern)  
@@ -34,7 +37,7 @@ cadarn/osa:[OSA_VERSION]-[CALIBRATION_RELEASE]-[ARCH]-[INSTRUMENT]
   - `esa-2022`: Pinned historical baseline matching the frozen ESA reference archive.
   - Content digest (e.g. `ic-a1b2c3d4`): Cryptographic SHA-256 fingerprint of the staged calibration payload for immutable scientific reproducibility.
 - **`ARCH`**:
-  - `arm64`: Native AArch64 binary build (Apple Silicon, AWS Graviton 2/3/4). Delivers **2.0x – 2.7x faster** throughput than x86_64.
+  - `arm64`: Native AArch64 binary build (Apple Silicon, AWS Graviton 2/3/4).
   - `amd64`: Standard x86_64 binary build for Intel/AMD processors.
 - **`INSTRUMENT`**:
   - `ibis`: IBIS/ISGRI, PICsIT, and Compton analysis. Contains ISGRI background models, gain drift corrections, and reference catalogs (`gnrl_refr_cat`).
@@ -55,7 +58,7 @@ cadarn/osa:11.2-ic202505-arm64-spi
 
 ```text
 cadarn/osa:11-native-arm64     # Lean native ARM64 base image (~1.0 GB)
-cadarn/osa:11-modern-amd64     # Lean modern x86_64 base image (~3.3 GB)
+cadarn/osa:11-modern-amd64     # x86_64 base image containing OSA 11.0, not 11.2
 cadarn/osa:latest-arm64        # Alias for 11-native-arm64
 ```
 
@@ -119,3 +122,10 @@ uv run integral docker package --instrument all --push
 - **OSA 11.2 Software Manuals**: [https://www.cosmos.esa.int/web/integral/analysis-software](https://www.cosmos.esa.int/web/integral/analysis-software)
 - **HEASARC High Energy Astrophysics Archive**: [https://heasarc.gsfc.nasa.gov/docs/integral/](https://heasarc.gsfc.nasa.gov/docs/integral/)
 - **Repository Issues & Pull Requests**: [https://github.com/Cadarn/integral-osa-modern/issues](https://github.com/Cadarn/integral-osa-modern/issues)
+
+---
+
+## 6. Licence
+
+The MIT licence covers the project's own code and patches, not OSA or its calibration data. Permission to
+redistribute patched OSA binaries has not been confirmed.
