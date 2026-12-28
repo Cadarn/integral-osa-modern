@@ -1,6 +1,6 @@
 # Phase A: Experimental Validation Suite (ESA/ISDC Test Data)
 
-This directory contains the modernized experimental validation framework for **INTEGRAL OSA 11.2**, designed to verify scientific correctness and numerical reproducibility of our **native ARM64** (`cadarn/osa:11-native-arm64` / `integralsw/osa:11-native-arm64`) and slim **modern x86_64** (`cadarn/osa:11-modern-amd64`) containers against ESA/ISDC reference outputs.
+This directory contains the modernized experimental validation framework for **INTEGRAL OSA 11.2**, designed to verify scientific correctness and numerical reproducibility of our **native ARM64**  and **x86_64** containers against ESA/ISDC reference outputs.
 
 ---
 
@@ -10,7 +10,7 @@ As described in the [OSA Installation Guide (Section 5)](https://www.cosmos.esa.
 
 In **Phase A**, we use this official dataset to:
 1. **Validate All 4 Instruments**: Test **IBIS** (4 ScWs, Rev 1667), **JEM-X 2** (2 ScWs, Rev 0102), **OMC** (2 ScWs, Rev 0102), and **SPI** (10 ScWs, Rev 0102).
-2. **Prove Floating-Point Equivalence**: Verify that ARM64 NEON vector arithmetic and IEEE-754 rounding produce scientific results identical to official x86_64 builds within $<0.1\%$ relative tolerance.
+2. **Test numerical agreement**: Compare ARM64 results with the official x86_64 reference outputs, with a default relative tolerance of 0.1%.
 3. **Capture Reproducible Benchmarks**: Measure total runtime, per-stage wall-clock performance, and memory consumption across architectures to support our MNRAS publication.
 
 ---
@@ -66,7 +66,7 @@ uv run python validation/run_testdata_validation.py all
 ```
 
 #### Custom Options:
-* `--image`: Docker image to validate (e.g. `--image cadarn/osa:11-modern-amd64` to test x86_64 baseline under Rosetta).
+* `--image`: Docker image to validate (for x86_64, use a build of `docker/Dockerfile.native-arm64`; `11-modern-amd64` contains OSA 11.0).
 * `--tolerance`: Relative difference threshold for scientific products (default: `1e-3` / `0.1%`).
 * `--workdir`: Target directory for output observation groups (default: `validation_runs/<instrument>`).
 
@@ -93,21 +93,7 @@ Each instrument script can also be executed independently:
 
 ---
 
-## 📈 Phase A Multi-Instrument Benchmark Results
+## Results
 
-### Benchmark Host Specification
-* **Hardware**: Apple MacBook Pro M4 Max (16 CPU cores, 36 GB Unified Memory)
-* **Operating System**: macOS Tahoe 26.5.2 (Darwin Kernel Build 25F84)
-* **Runtime**: Docker Desktop on Apple Silicon, native AArch64 container (`cadarn/osa:11-native-arm64`)
-* **Reference Data**: Official ESA/ISDC OSA 11.2 canonical test dataset (`integral_test_data/*docker_outref`)
-
-### Results Summary
-
-| Instrument | ScW Count | Duration | Products Verified | Numerical Concordance | Key Target Findings |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **SPI** | 10 ScWs | **11.4 s** | **29 / 29 (100%)** | Rel Diff $< 1.3 \times 10^{-8}$ (IEEE-754) | Crab detected at **$159.75\,\sigma$** (identical to 5 decimal places) |
-| **OMC** | 2 ScWs | **17.3 s** | **16 / 16 (100%)** | Rel Diff $\le 0.00$ (Bitwise identical) | Optical apertures, $V$-band magnitudes, & fluxes identical |
-| **JEM-X 2** | 2 ScWs | **72.4 s** | **25 / 28 (89.3%)** | Pearson $r \ge 0.999995$ on sky maps | Crab at **$38.98\,\sigma$** (astrometry offset $< 0.007''$) |
-| **IBIS/ISGRI** | 4 ScWs | **162.2 s** | **44 / 77 (57.1%)** | Raw events, GTIs, dead time bitwise | Crab detected at **$313.95\,\sigma$** (modern) / **$332.21\,\sigma$** (ref) |
-
-Detailed report available in [`validation_runs/reports/phase_a_validation_report.md`](../validation_runs/reports/phase_a_validation_report.md).
+*Placeholder: awaiting matched OSA 11.2 runs.* Earlier figures were removed, because their x86_64 side used OSA 11.0.
+To repeat the matched runs, see [Reproducing the paper](../docs/reproducing_the_paper.md).

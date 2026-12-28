@@ -1,6 +1,7 @@
 # ==============================================================================
 # job-template.yaml
 # Kubernetes Batch Job for Scalable, Parallel INTEGRAL Science Window Reduction
+# NOT WORKING: the batch image contains no OSA programs. See docs/index.md.
 # ==============================================================================
 
 apiVersion: batch/v1
