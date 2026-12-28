@@ -14,6 +14,10 @@ from rich.table import Table
 from integral.core.config import config
 
 console = Console()
+# Root of a source checkout: this file is src/integral/core/docker.py. The Dockerfiles are not part
+# of an installed package.
+SOURCE_ROOT = Path(__file__).resolve().parents[3]
+
 docker_app = typer.Typer(help="Manage and run INTEGRAL OSA Docker container images")
 
 
@@ -29,7 +33,7 @@ def build_image(
     no_cache: bool = typer.Option(False, "--no-cache", help="Build image without using cache"),
 ):
     """Build the optimised INTEGRAL OSA Docker container image for local hardware."""
-    project_root = Path(__file__).resolve().parent.parent.parent
+    project_root = SOURCE_ROOT
     docker_dir = project_root / "docker"
 
     if arch == "auto":
@@ -53,6 +57,13 @@ def build_image(
             else "integralsw/osa:11-modern-amd64"
         )
         platform_arg = "--platform=linux/amd64"
+
+    if not dockerfile.is_file():
+        console.print(
+            f"[bold red]Error: {dockerfile} not found. `integral docker build` needs a source "
+            "checkout of the repository.[/bold red]"
+        )
+        raise typer.Exit(code=1)
 
     console.print(
         Panel(
