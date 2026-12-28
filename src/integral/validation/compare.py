@@ -3,6 +3,7 @@ validate_science_products.py / compare.py
 Scientific validation tool to compare FITS products across ARM64 vs x86_64 or test runs.
 """
 
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -10,117 +11,191 @@ import numpy as np
 import typer
 from astropy.io import fits
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 console = Console()
 compare_app = typer.Typer(help="INTEGRAL FITS Science Product Validator")
 
 
+# Differences below this are ignored, so that a value of zero does not need an exact match.
+ABSOLUTE_FLOOR = 1e-7
+
+# FITS standard: DATE is when the file was written. OSA index tables copy it into a column, so it
+# differs between any two runs.
+CREATION_DATE_COLUMN = "DATE"
+
+
+def _array_difference(ref: Any, test: Any, tolerance: float) -> str | None:
+    """Describe how two arrays differ, or return None if every element agrees.
+
+    Elements agree when |ref - test| <= tolerance * |ref| + ABSOLUTE_FLOOR. NaN agrees only with NaN
+    and infinity only with the same infinity.
+    """
+    ref, test = np.asarray(ref), np.asarray(test)
+    if ref.shape != test.shape:
+        return f"shape {ref.shape} vs {test.shape}"
+    if ref.size == 0:
+        return None
+
+    if ref.dtype == object or test.dtype == object:  # variable-length columns
+        for row, (a, b) in enumerate(zip(ref.ravel(), test.ravel(), strict=True)):
+            difference = _array_difference(a, b, tolerance)
+            if difference:
+                return f"row {row}: {difference}"
+        return None
+
+    numeric = all(np.issubdtype(a.dtype, np.number) for a in (ref, test))
+    if not numeric:
+        n_bad = int(np.sum(ref != test))
+        return f"{n_bad} of {ref.size} values differ" if n_bad else None
+
+    kind = np.complex128 if "c" in (ref.dtype.kind, test.dtype.kind) else np.float64
+    a, b = ref.astype(kind), test.astype(kind)
+    nan_mismatch = int(np.sum(np.isnan(a) != np.isnan(b)))
+    if nan_mismatch:
+        return f"NaN in only one file at {nan_mismatch} of {ref.size} values"
+
+    with np.errstate(invalid="ignore", over="ignore"):
+        delta = np.abs(a - b)
+        same = (a == b) | np.isnan(a) | (delta <= tolerance * np.abs(a) + ABSOLUTE_FLOOR)
+        # An infinite reference makes the tolerance infinite, so infinities must match exactly.
+        same &= (a == b) | np.isnan(a) | (np.isfinite(a) & np.isfinite(b))
+        n_bad = int(np.sum(~same))
+        if not n_bad:
+            return None
+        worst = np.max((delta / (np.abs(a) + ABSOLUTE_FLOOR))[~same])
+    return (
+        f"{n_bad} of {ref.size} values differ, max rel diff {worst:.2e}, "
+        f"max abs diff {np.max(delta[~same]):.2e}"
+    )
+
+
+def _is_table(hdu: Any) -> bool:
+    return isinstance(hdu, (fits.BinTableHDU, fits.TableHDU)) and not isinstance(
+        hdu, fits.CompImageHDU
+    )
+
+
+def _table_differences(ref: Any, test: Any, tolerance: float) -> list[str]:
+    """Compare two table HDUs column by column."""
+    names_ref, names_test = list(ref.columns.names), list(test.columns.names)
+    found = [f"column {c} missing in test" for c in names_ref if c not in names_test]
+    found += [f"column {c} only in test" for c in names_test if c not in names_ref]
+
+    n_ref = 0 if ref.data is None else len(ref.data)
+    n_test = 0 if test.data is None else len(test.data)
+    if n_ref != n_test:
+        return [*found, f"{n_ref} rows vs {n_test} rows"]
+    if ref.data is None or test.data is None or n_ref == 0:
+        return found
+
+    for name in names_ref:
+        if name in names_test and name != CREATION_DATE_COLUMN:
+            difference = _array_difference(ref.data[name], test.data[name], tolerance)
+            if difference:
+                found.append(f"column {name}: {difference}")
+    return found
+
+
+def _image_differences(ref: Any, test: Any, tolerance: float) -> list[str]:
+    if ref.data is None and test.data is None:
+        return []
+    if ref.data is None or test.data is None:
+        return [f"no data in {'reference' if ref.data is None else 'test'}"]
+    difference = _array_difference(ref.data, test.data, tolerance)
+    return [difference] if difference else []
+
+
+def compare_fits(
+    fits_ref: Path,
+    fits_test: Path,
+    tolerance: float = 1e-3,
+    *,
+    images: bool = True,
+    tables: bool = True,
+) -> list[str]:
+    """Compare every HDU of two FITS files and return the differences; an empty list means equal."""
+    found: list[str] = []
+    with fits.open(fits_ref) as hdus_ref, fits.open(fits_test) as hdus_test:
+        if len(hdus_ref) != len(hdus_test):
+            found.append(f"{len(hdus_ref)} HDUs vs {len(hdus_test)} HDUs")
+        for idx, (ref, test) in enumerate(zip(list(hdus_ref), list(hdus_test))):
+            where = f"HDU {idx} ({ref.name or 'unnamed'})"
+            if _is_table(ref) != _is_table(test) or ref.name != test.name:
+                found.append(f"{where}: test has {type(test).__name__} {test.name or 'unnamed'}")
+            elif _is_table(ref):
+                if tables:
+                    found += [f"{where} {d}" for d in _table_differences(ref, test, tolerance)]
+            elif images:
+                found += [f"{where} {d}" for d in _image_differences(ref, test, tolerance)]
+    return found
+
+
+def _report(differences: list[str]) -> bool:
+    for difference in differences:
+        console.print(f"[yellow]{difference}[/yellow]", highlight=False)
+    return not differences
+
+
 def compare_images(fits_ref: Path, fits_test: Path, tolerance: float = 1e-3) -> bool:
-    """Compare image HDUs in two FITS files."""
-    with fits.open(fits_ref) as hdu_ref, fits.open(fits_test) as hdu_test:
-        if len(hdu_ref) != len(hdu_test):
-            console.print(f"[red]HDU count mismatch: {len(hdu_ref)} vs {len(hdu_test)}[/red]")
-            return False
-
-        all_passed = True
-        for idx in range(len(hdu_ref)):
-            h_ref: Any = hdu_ref[idx]
-            h_test: Any = hdu_test[idx]
-
-            if h_ref.data is None:
-                continue
-
-            if h_test.data is None:
-                console.print(
-                    f"[red]HDU {idx} ({h_ref.name}) has data in ref but None in test[/red]"
-                )
-                all_passed = False
-                continue
-
-            d_ref = np.nan_to_num(h_ref.data)
-            d_test = np.nan_to_num(h_test.data)
-
-            if d_ref.shape != d_test.shape:
-                console.print(
-                    f"[red]Shape mismatch in HDU {idx}: {d_ref.shape} vs {d_test.shape}[/red]"
-                )
-                all_passed = False
-                continue
-
-            diff = np.abs(d_ref - d_test)
-            denom = np.abs(d_ref) + 1e-7
-            rel_diff = diff / denom
-
-            max_rel = np.max(rel_diff)
-            max_abs = np.max(diff)
-
-            if max_rel > tolerance:
-                console.print(
-                    f"[yellow]HDU {idx} ({h_ref.name}): Max Rel Diff = {max_rel:.4e}, Max Abs Diff = {max_abs:.4e}[/yellow]"
-                )
-                all_passed = False
-
-        return all_passed
+    """Compare the image HDUs in two FITS files."""
+    return _report(compare_fits(fits_ref, fits_test, tolerance, tables=False))
 
 
 def compare_tables(fits_ref: Path, fits_test: Path, tolerance: float = 1e-3) -> bool:
-    """Compare binary tables in two FITS files."""
-    with fits.open(fits_ref) as hdu_ref, fits.open(fits_test) as hdu_test:
-        all_passed = True
-        for idx in range(1, len(hdu_ref)):
-            h_ref: Any = hdu_ref[idx]
-            h_test: Any = hdu_test[idx]
+    """Compare the table HDUs in two FITS files."""
+    return _report(compare_fits(fits_ref, fits_test, tolerance, images=False))
 
-            if not isinstance(h_ref, fits.BinTableHDU) or not isinstance(h_test, fits.BinTableHDU):
-                continue
 
-            t_ref: Any = h_ref.data
-            t_test: Any = h_test.data
+@dataclass
+class TreeComparison:
+    """Result of comparing all FITS products of two run directories."""
 
-            if t_ref is None or t_test is None:
-                continue
+    passed: list[str] = field(default_factory=list)
+    different: dict[str, list[str]] = field(default_factory=dict)
+    missing: list[str] = field(default_factory=list)
+    extra: list[str] = field(default_factory=list)
 
-            if len(t_ref) != len(t_test):
-                console.print(
-                    f"[red]Table row mismatch in HDU {idx}: {len(t_ref)} vs {len(t_test)}[/red]"
-                )
-                all_passed = False
-                continue
+    @property
+    def ok(self) -> bool:
+        """True only if products were compared and none is missing or different."""
+        return bool(self.passed) and not self.different and not self.missing
 
-            cols = getattr(t_ref, "columns", None)
-            if cols is None or not hasattr(cols, "names"):
-                continue
+    def rows(self) -> list[tuple[str, str, str]]:
+        """Table rows (file, status, details), problems first."""
+        out = [(f, "[red]MISSING[/red]", "Not produced in the test run") for f in self.missing]
+        for f, found in self.different.items():
+            more = f" (+{len(found) - 3} more)" if len(found) > 3 else ""
+            out.append((f, "[red]DIFF[/red]", escape("; ".join(found[:3]) + more)))
+        out += [(f, "[dim]EXTRA[/dim]", "Only in the test run") for f in self.extra]
+        out += [(f, "[green]PASS[/green]", "Within tolerance") for f in self.passed]
+        return out
 
-            for c in cols.names:
-                t_test_cols = getattr(t_test, "columns", None)
-                if t_test_cols is None or c not in t_test_cols.names:
-                    console.print(f"[red]Column {c} missing in test table HDU {idx}[/red]")
-                    all_passed = False
-                    continue
 
-                col_ref: Any = t_ref[c]
-                col_test: Any = t_test[c]
+def _fits_products(directory: Path) -> dict[str, Path]:
+    """Map product names without .gz to files; the plain file wins if both exist."""
+    files = sorted([*directory.rglob("*.fits.gz"), *directory.rglob("*.fits")], key=str, reverse=True)
+    return {str(f.relative_to(directory)).removesuffix(".gz"): f for f in files if f.is_file()}
 
-                if hasattr(col_ref, "dtype") and np.issubdtype(col_ref.dtype, np.number):
-                    diff = np.abs(np.asarray(col_ref) - np.asarray(col_test))
-                    denom = np.abs(np.asarray(col_ref)) + 1e-7
-                    rel_diff = diff / denom
-                    max_rel = np.max(rel_diff)
-                    if max_rel > tolerance:
-                        console.print(
-                            f"[yellow]HDU {idx} Col {c}: Max Rel Diff = {max_rel:.4e}[/yellow]"
-                        )
-                        all_passed = False
-                elif hasattr(col_ref, "dtype") and np.issubdtype(col_ref.dtype, np.str_):
-                    mismatch = np.sum(np.asarray(col_ref) != np.asarray(col_test))
-                    if mismatch > 0:
-                        console.print(
-                            f"[yellow]HDU {idx} Col {c}: {mismatch} string mismatches[/yellow]"
-                        )
-                        all_passed = False
 
-        return all_passed
+def compare_trees(ref_dir: Path, test_dir: Path, tolerance: float = 1e-3) -> TreeComparison:
+    """Compare all .fits and .fits.gz products of two run directories."""
+    ref_files, test_files = _fits_products(ref_dir), _fits_products(test_dir)
+    result = TreeComparison(extra=sorted(test_files.keys() - ref_files.keys()))
+    for name in sorted(ref_files):
+        if name not in test_files:
+            result.missing.append(name)
+            continue
+        try:
+            differences = compare_fits(ref_files[name], test_files[name], tolerance)
+        except Exception as e:
+            differences = [f"cannot be compared: {e}"]
+        if differences:
+            result.different[name] = differences
+        else:
+            result.passed.append(name)
+    return result
 
 
 @compare_app.command("compare")
@@ -128,61 +203,36 @@ def compare(
     ref_dir: Path = typer.Argument(..., help="Path to reference run directory (e.g. x86_64 run)"),
     test_dir: Path = typer.Argument(..., help="Path to test run directory (e.g. ARM64 run)"),
     tolerance: float = typer.Option(
-        1e-3, "--tol", "-t", help="Relative difference tolerance for science products"
+        1e-3, "--tol", "-t", help="Relative difference tolerance for each value"
     ),
 ):
     """Numerically compare all science products between two run directories."""
-    if not ref_dir.exists():
-        console.print(f"[red]Reference directory {ref_dir} does not exist.[/red]")
-        raise typer.Exit(code=1)
-    if not test_dir.exists():
-        console.print(f"[red]Test directory {test_dir} does not exist.[/red]")
-        raise typer.Exit(code=1)
+    for label, directory in (("Reference", ref_dir), ("Test", test_dir)):
+        if not directory.is_dir():
+            console.print(f"[red]{label} directory {directory} does not exist.[/red]")
+            raise typer.Exit(code=1)
 
-    ref_files = sorted(ref_dir.glob("**/*.fits"))
-    if not ref_files:
-        console.print(f"[yellow]No FITS files found in {ref_dir}.[/yellow]")
-        return
+    result = compare_trees(ref_dir, test_dir, tolerance)
 
     table = Table(title=f"FITS Science Product Comparison\nRef: {ref_dir} vs Test: {test_dir}")
     table.add_column("File", style="cyan")
     table.add_column("Status", style="bold")
     table.add_column("Details", style="dim")
-
-    all_ok = True
-    for rf in ref_files:
-        rel_path = rf.relative_to(ref_dir)
-        tf = test_dir / rel_path
-
-        if not tf.exists():
-            table.add_row(str(rel_path), "[red]MISSING[/red]", "File not generated in test run")
-            all_ok = False
-            continue
-
-        try:
-            img_ok = compare_images(rf, tf, tolerance=tolerance)
-            tab_ok = compare_tables(rf, tf, tolerance=tolerance)
-
-            if img_ok and tab_ok:
-                table.add_row(str(rel_path), "[green]PASS[/green]", "Bit-accurate or within tol")
-            else:
-                table.add_row(
-                    str(rel_path),
-                    "[yellow]DIFF[/yellow]",
-                    "Differences detected (exceeding tolerance)",
-                )
-                all_ok = False
-        except Exception as e:
-            table.add_row(str(rel_path), "[red]ERROR[/red]", str(e))
-            all_ok = False
-
+    for row in result.rows():
+        table.add_row(*row)
     console.print(table)
-    if all_ok:
-        console.print(
-            "[bold green]✓ All scientific products verified identical within tolerance![/bold green]"
-        )
+
+    counts = (
+        f"{len(result.passed)} passed, {len(result.different)} different, "
+        f"{len(result.missing)} missing, {len(result.extra)} only in test"
+    )
+    if result.ok:
+        console.print(f"[bold green]✓ All products agree within {tolerance:g}: {counts}[/bold green]")
+    elif not (result.passed or result.different or result.missing):
+        console.print(f"[bold red]✗ No FITS files found in {ref_dir}.[/bold red]")
+        raise typer.Exit(code=1)
     else:
-        console.print("[bold red]✗ Some products had differences or were missing.[/bold red]")
+        console.print(f"[bold red]✗ The runs do not agree: {counts}[/bold red]")
         raise typer.Exit(code=1)
 
 
