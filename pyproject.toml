@@ -1,7 +1,8 @@
 [project]
-name = "integral-cloud-analysis"
+name = "integral-osa-modern"
 version = "0.1.0"
-description = "Modernised INTEGRAL OSA analysis pipeline optimised for Apple Silicon and Cloud K8s"
+description = "Native ARM64 build of the INTEGRAL OSA 11.2 pipeline and a command line tool to run it"
+license = { file = "LICENSE" }
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -27,6 +28,15 @@ dev = [
     "pytest-asyncio>=0.23.0",
     "ruff>=0.3.0",
     "pyright>=1.1.400",
+]
+
+[project.urls]
+Repository = "https://github.com/Cadarn/integral-osa-modern"
+
+[dependency-groups]
+docs = [
+    "mkdocs>=1.6,<2",
+    "mkdocs-material>=9.5",
 ]
 
 [project.scripts]

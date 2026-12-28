@@ -39,3 +39,6 @@ local_docs/
 overleaf_cache/
 .claude/
 test_dataset/
+
+# Built documentation
+site/
