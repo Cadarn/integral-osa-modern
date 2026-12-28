@@ -21,7 +21,7 @@ import typer
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from run_phase_b_benchmark import VARIANT_IMAGES, image_identity
+from run_phase_b_benchmark import VARIANT_IMAGES, image_identity, timing_checks
 
 TEST_DATA = ROOT.parent / "integral_test_data"
 # Same data as integral_data_archive, but with the unedited ic_master_file.fits.
@@ -58,7 +58,7 @@ def main(
                 work = run_dir / "work"
                 script = ROOT / "validation" / "scripts" / f"run_{instrument}_test.sh"
 
-                start = time.perf_counter()
+                start, wall_start = time.perf_counter(), time.time()
                 with open(run_dir / "console.log", "w") as log:
                     code = subprocess.run(
                         [script, "osatest", image, TEST_DATA, ARCHIVE, work],
@@ -67,6 +67,7 @@ def main(
                         check=False,
                     ).returncode
                 elapsed = time.perf_counter() - start
+                wall = time.time() - wall_start
 
                 common = work / "common_log.txt"
                 text = common.read_text(errors="replace") if common.exists() else ""
@@ -79,6 +80,7 @@ def main(
                     "repeat": rep,
                     "returncode": code,
                     "elapsed_seconds": elapsed,
+                    "timing_checks": timing_checks(elapsed, wall, common),
                     "finished": datetime.now(timezone.utc).isoformat(),
                     "image": image,
                     "image_identity": image_identity(image),

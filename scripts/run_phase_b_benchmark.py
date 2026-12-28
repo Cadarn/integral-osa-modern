@@ -25,6 +25,7 @@ import shutil
 import subprocess
 import time
 from datetime import datetime, timezone
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -75,6 +76,22 @@ def tool_versions(log_file: Path) -> dict[str, list[str]]:
     return {
         tool: sorted(set(re.findall(rf"\b{tool}[ _](\d+(?:\.\d+)+)", text)))
         for tool in VERSIONED_TOOLS
+    }
+
+
+def timing_checks(elapsed: float, wall: float, log_file: Path) -> dict[str, Any]:
+    """Flag runs interrupted by host sleep: perf_counter stops during sleep on macOS."""
+    text = log_file.read_text(errors="replace") if log_file.exists() else ""
+    stamps = [
+        datetime.fromisoformat(t)
+        for t in re.findall(r"^\w+\s+(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)", text, re.MULTILINE)
+    ]
+    gaps = [(b - a).total_seconds() for a, b in pairwise(stamps)]
+    longest = max(gaps, default=0.0)
+    return {
+        "wall_seconds": wall,
+        "longest_log_gap_seconds": longest,
+        "suspect": wall - elapsed > 2 or longest > 60,
     }
 
 
@@ -343,9 +360,12 @@ def run_single_benchmark(
     ]
 
     console.print(f"[cyan]→ Starting {arch_label} [{run_id}] with {len(scws)} ScWs...[/cyan]")
-    t0 = time.perf_counter()
+    t0, wall0 = time.perf_counter(), time.time()
     proc = subprocess.run(docker_cmd, capture_output=True, text=True, check=False)
     t_elapsed = time.perf_counter() - t0
+    timing = timing_checks(t_elapsed, time.time() - wall0, workdir / "commonlog.txt")
+    if timing["suspect"]:
+        console.print(f"[bold yellow]Timing not usable, run stalled: {timing}[/bold yellow]")
 
     if proc.returncode != 0:
         console.print(
@@ -355,6 +375,7 @@ def run_single_benchmark(
             "success": False,
             "error": proc.stderr[-2000:],
             "elapsed_seconds": t_elapsed,
+            "timing_checks": timing,
             "returncode": proc.returncode,
         }
 
@@ -373,6 +394,7 @@ def run_single_benchmark(
         "scw_count": len(scws),
         "run_id": run_id,
         "elapsed_seconds": t_elapsed,
+        "timing_checks": timing,
         "per_scw_seconds": t_elapsed / len(scws),
         "source_stats": source_data,
         "tool_versions": tool_versions(workdir / "commonlog.txt"),
