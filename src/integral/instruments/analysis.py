@@ -27,6 +27,16 @@ console = Console()
 analysis_app = typer.Typer(help="Run INTEGRAL scientific reduction pipelines and benchmarks")
 
 
+def _warn_if_correction_skipped(start_level: str, obs_dir: Path, clean: bool) -> None:
+    """Warn when a run on raw data starts after COR, because OSA then skips it silently."""
+    if start_level != "COR" and (clean or not obs_dir.exists()):
+        console.print(
+            f"[bold yellow]Warning: startLevel={start_level} on a new observation group skips the "
+            "energy correction (COR) and every other level before it. Fluxes will be wrong. "
+            "Use --start-level COR for raw data.[/bold yellow]"
+        )
+
+
 def _prompt_for_scws() -> str:
     """Interactively prompt user for Science Window selection if missing."""
     scw_dir = config.rep_base_prod / "scw"
@@ -119,7 +129,10 @@ def run_ibis(
         "60", "--e-max", help="Maximum energy in keV (used if --bands is not set, default: 60)"
     ),
     start_level: str = typer.Option(
-        "DEAD", "--start-level", help="Pipeline start level (COR, GTI, DEAD, BIN_I, CAT_I, IMA)"
+        "COR",
+        "--start-level",
+        help="Pipeline start level (COR, GTI, DEAD, BIN_I, CAT_I, IMA). Only start after COR to "
+        "continue an observation group that already has corrected events.",
     ),
     end_level_opt: str | None = typer.Option(
         None, "--end-level", help="Pipeline end level override (IMA, IMA2, SPE, LCR)"
@@ -237,6 +250,8 @@ def run_ibis(
     workdir.mkdir(parents=True, exist_ok=True)
     scw_file = workdir / "scw.list"
     obs_dir = workdir / "obs" / og_name
+
+    _warn_if_correction_skipped(start_level, obs_dir, clean)
 
     if clean and obs_dir.exists():
         shutil.rmtree(obs_dir)
@@ -455,6 +470,8 @@ def run_jemx(
     workdir.mkdir(parents=True, exist_ok=True)
     scw_file = workdir / "scw.list"
     obs_dir = workdir / "obs" / og_name
+
+    _warn_if_correction_skipped(start_level, obs_dir, clean)
 
     if clean and obs_dir.exists():
         shutil.rmtree(obs_dir)
