@@ -14,12 +14,13 @@ from typing import Any
 
 import boto3
 import numpy as np
+from aws_settings import require
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
 console = Console()
-S3_BUCKET = "your-bucket-name"
+S3_BUCKET = require("INTEGRAL_S3_BUCKET")
 RESULTS_PREFIX = "results/"
 
 

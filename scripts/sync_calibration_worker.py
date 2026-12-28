@@ -28,11 +28,8 @@ from rich.panel import Panel
 app = typer.Typer(help="Launch Ephemeral EC2 Worker to Sync Calibration Data to S3")
 console = Console()
 
-DEFAULT_BUCKET = "your-bucket-name"
 DEFAULT_REGION = "us-east-1"
 DEFAULT_AMI = "ami-05dee78f58650ed2c"  # Amazon Linux 2023 x86_64
-DEFAULT_SUBNET = "your-subnet-id"  # us-east-1c default subnet
-IAM_PROFILE_NAME = "IntegralCloudBenchmarkProfile"
 
 
 def generate_cloud_init_sync_script(s3_bucket: str) -> str:
@@ -178,11 +175,18 @@ echo "Calibration sync job finished successfully."
 
 @app.command()
 def launch(
-    bucket: str = typer.Option(DEFAULT_BUCKET, "--bucket", "-b", help="Target S3 bucket"),
+    bucket: str = typer.Option(
+        ..., "--bucket", "-b", envvar="INTEGRAL_S3_BUCKET", help="Target S3 bucket"
+    ),
     region: str = typer.Option(DEFAULT_REGION, "--region", "-r", help="AWS region"),
-    subnet: str = typer.Option(DEFAULT_SUBNET, "--subnet", "-s", help="Subnet ID"),
+    subnet: str = typer.Option(
+        ..., "--subnet", "-s", envvar="INTEGRAL_SUBNET_ID", help="Subnet ID"
+    ),
     instance_type: str = typer.Option(
         "c6i.large", "--instance-type", "-t", help="EC2 instance type"
+    ),
+    iam_profile: str = typer.Option(
+        ..., "--iam-profile", envvar="INTEGRAL_IAM_PROFILE", help="IAM instance profile name"
     ),
     spot: bool = typer.Option(True, "--spot/--on-demand", help="Use Spot or On-Demand"),
 ):
@@ -219,7 +223,7 @@ def launch(
         "MaxCount": 1,
         "UserData": user_data_b64,
         "InstanceInitiatedShutdownBehavior": "terminate",
-        "IamInstanceProfile": {"Name": IAM_PROFILE_NAME},
+        "IamInstanceProfile": {"Name": iam_profile},
         "NetworkInterfaces": [
             {
                 "DeviceIndex": 0,

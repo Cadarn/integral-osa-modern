@@ -613,13 +613,13 @@ def run_cloud(
     scale: str = typer.Option("100", "--scale", "-s", help="Benchmark scale: '10', '25', '100' (full rev), or 'all'"),
     repeats: int = typer.Option(1, "--repeats", "-r", help="Sequential repeats per node (default: 1)"),
     parallel: int = typer.Option(3, "--parallel", "-p", help="Number of parallel spot instances to launch for fleet repeats (e.g. 3)"),
-    s3_bucket: str | None = typer.Option("your-bucket-name", "--s3-bucket", "-b", help="S3 bucket with staged Rev 0060 data"),
+    s3_bucket: str | None = typer.Option(None, "--s3-bucket", "-b", envvar="INTEGRAL_S3_BUCKET", help="S3 bucket with staged Rev 0060 data"),
     region: str = typer.Option("us-east-1", "--region", help="AWS region"),
     spot: bool = typer.Option(True, "--spot/--on-demand", help="Use Spot instances for ~70% cost savings"),
     volume_size: int = typer.Option(40, "--volume-size", help="Root EBS volume size in GB (recommended: 40 GB)"),
-    subnet_id: str | None = typer.Option("your-subnet-id", "--subnet-id", help="Subnet ID (default: us-east-1c your-subnet-id)"),
+    subnet_id: str | None = typer.Option(None, "--subnet-id", envvar="INTEGRAL_SUBNET_ID", help="Subnet ID (default: the default VPC subnet)"),
     instance_type: str | None = typer.Option(None, "--instance-type", "-t", help="EC2 instance type override (default: c7g.xlarge for arm64, c7i.xlarge for x86_64)"),
-    iam_profile: str | None = typer.Option("IntegralCloudBenchmarkProfile", "--iam-profile", help="IAM Instance Profile Name"),
+    iam_profile: str | None = typer.Option(None, "--iam-profile", envvar="INTEGRAL_IAM_PROFILE", help="IAM Instance Profile Name"),
     node_indices: str | None = typer.Option(None, "--node-indices", "-n", help="Specific comma-separated node indices to launch (e.g. '1,5')"),
     dry_run: bool = typer.Option(False, "--dry-run", help="Render user-data script without launching"),
 ):
@@ -634,9 +634,6 @@ def run_cloud(
     ami_id = AMI_MAP[arch]
     chosen_instance_type = instance_type if instance_type else INSTANCE_TYPES[arch]
     image = CONTAINER_IMAGES[arch]
-
-    if subnet_id == "your-subnet-id" and arch == "x86_64":
-        subnet_id = "your-subnet-id"  # us-east-1a has abundant c7i.xlarge spot capacity
 
     if node_indices:
         nodes_to_launch = [int(x.strip()) for x in node_indices.split(",") if x.strip()]

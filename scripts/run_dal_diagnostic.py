@@ -14,10 +14,11 @@ the native ARM64 Docker container against S3-staged CALDB data.
 import base64
 
 import boto3
+from aws_settings import network_and_role, require
 
 AMI_ARM64 = "ami-08bb9a392e39dc6e6"  # AL2023 ARM64
 IMAGE = "cadarn/osa:11-native-arm64"
-S3_BUCKET = "your-bucket-name"
+S3_BUCKET = require("INTEGRAL_S3_BUCKET")
 
 USER_DATA = f"""#!/bin/bash
 set -euxo pipefail
@@ -85,8 +86,7 @@ def main():
         MaxCount=1,
         UserData=base64.b64encode(USER_DATA.encode("utf-8")).decode("utf-8"),
         InstanceInitiatedShutdownBehavior="terminate",
-        SubnetId="your-subnet-id",
-        IamInstanceProfile={"Name": "IntegralCloudBenchmarkProfile"},
+        **network_and_role(),
         InstanceMarketOptions={
             "MarketType": "spot",
             "SpotOptions": {
