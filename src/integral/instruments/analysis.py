@@ -143,6 +143,33 @@ def _confirm_and_prepare(
     (workdir / "scw.list").write_text("\n".join(names) + "\n")
 
 
+def _shell_setup() -> str:
+    """Shell lines that set up OSA in the container, common to all instruments.
+
+    COMMONSCRIPT=1 is what makes the OSA scripts non-interactive. Without it they ask for
+    parameters or try to open a window.
+    """
+    return f"""
+    [ -f /init.sh ] && source /init.sh 2>/dev/null || true
+    [ -f /opt/osa/bin/isdc_init_env.sh ] && source /opt/osa/bin/isdc_init_env.sh 2>/dev/null || true
+
+    export ISDC_ENV=/opt/osa
+    export REP_BASE_PROD=/data
+    export CFITSIO_INCLUDE_FILES=/opt/osa/templates
+    export ISDC_REF_CAT="{config.ref_catalog}"
+    export ISDC_OMC_CAT="{config.omc_catalog}"
+    export HOME=/home/integral
+    export PFILES="/home/integral/pfiles;/opt/osa/pfiles"
+    mkdir -pv /home/integral/pfiles
+
+    export COMMONSCRIPT=1
+    export COMMONLOGFILE=+/home/integral/commonlog.txt
+    export DISPLAY=""
+
+    cd /home/integral
+"""
+
+
 def _prompt_for_scws() -> str:
     """Interactively prompt user for Science Window selection if missing."""
     scw_dir = config.rep_base_prod / "scw"
@@ -403,22 +430,7 @@ def run_ibis(
     bash_pipeline = f"""
     set -e
     ulimit -s unlimited || true
-    [ -f /init.sh ] && source /init.sh 2>/dev/null || true
-    [ -f /opt/osa/bin/isdc_init_env.sh ] && source /opt/osa/bin/isdc_init_env.sh 2>/dev/null || true
-
-    export ISDC_ENV=/opt/osa
-    export REP_BASE_PROD=/data
-    export CFITSIO_INCLUDE_FILES=/opt/osa/templates
-    export ISDC_REF_CAT="{config.ref_catalog}"
-    export HOME=/home/integral
-    export PFILES="/home/integral/pfiles;/opt/osa/pfiles"
-    mkdir -pv /home/integral/pfiles
-
-    export COMMONSCRIPT=1
-    export COMMONLOGFILE=+/home/integral/commonlog.txt
-    export DISPLAY=""
-
-    cd /home/integral
+    {_shell_setup()}
 
     echo "=== 1. Initialising Observation Group ({og_name}) ==="
     og_create idxSwg="scw.list" \
@@ -575,19 +587,7 @@ def run_jemx(
     bash_pipeline = f"""
     set -e
     ulimit -s unlimited || true
-    [ -f /init.sh ] && source /init.sh 2>/dev/null || true
-    [ -f /opt/osa/bin/isdc_init_env.sh ] && source /opt/osa/bin/isdc_init_env.sh 2>/dev/null || true
-
-    export ISDC_ENV=/opt/osa
-    export REP_BASE_PROD=/data
-    export CFITSIO_INCLUDE_FILES=/opt/osa/templates
-    export ISDC_REF_CAT="{config.ref_catalog}"
-    export HOME=/home/integral
-    export PFILES="/home/integral/pfiles;/opt/osa/pfiles"
-    mkdir -pv /home/integral/pfiles
-    export DISPLAY=""
-
-    cd /home/integral
+    {_shell_setup()}
 
     echo "=== 1. Initialising Observation Group ({og_name}) ==="
     og_create idxSwg="scw.list" \
@@ -634,8 +634,8 @@ def run_omc(
         ...,
         help="Science Window ID (e.g. 006000010010), comma-separated list, or revolution (e.g. 'rev:0060:5')",
     ),
-    start_level: str = typer.Option("COR", "--start-level", help="Start level (COR, IMA)"),
-    end_level: str = typer.Option("IMA", "--end-level", help="End level (COR, IMA)"),
+    start_level: str = typer.Option("COR", "--start-level", help="Start level (COR, GTI, IMA, IMA2)"),
+    end_level: str = typer.Option("IMA", "--end-level", help="End level (COR, GTI, IMA, IMA2)"),
     image: str | None = typer.Option(None, "--image", "-i", help="Docker image to run"),
     workdir: Path = typer.Option(
         Path.cwd() / "work", "--workdir", "-w", help="Working directory for analysis"
@@ -671,20 +671,7 @@ def run_omc(
 
     bash_pipeline = f"""
     set -e
-    [ -f /init.sh ] && source /init.sh 2>/dev/null || true
-    [ -f /opt/osa/bin/isdc_init_env.sh ] && source /opt/osa/bin/isdc_init_env.sh 2>/dev/null || true
-
-    export ISDC_ENV=/opt/osa
-    export REP_BASE_PROD=/data
-    export CFITSIO_INCLUDE_FILES=/opt/osa/templates
-    export ISDC_REF_CAT="{config.ref_catalog}"
-    export ISDC_OMC_CAT="{config.omc_catalog}"
-    export HOME=/home/integral
-    export PFILES="/home/integral/pfiles;/opt/osa/pfiles"
-    mkdir -pv /home/integral/pfiles
-    export DISPLAY=""
-
-    cd /home/integral
+    {_shell_setup()}
 
     echo "=== 1. Initialising Observation Group ({og_name}) ==="
     og_create idxSwg="scw.list" \
@@ -724,11 +711,11 @@ def run_spi(
         ...,
         help="Science Window ID (e.g. 006000010010), comma-separated list, or revolution (e.g. 'rev:0060:5')",
     ),
-    start_level: str = typer.Option(
-        "COR", "--start-level", help="Start level (COR, DEAD, POINT, BKG, SPIROS, SPIMODFIT)"
-    ),
     end_level: str = typer.Option(
-        "SPIROS", "--end-level", help="End level (COR, DEAD, POINT, BKG, SPIROS, SPIMODFIT)"
+        "SPIROS",
+        "--end-level",
+        help="Last step to run: POINT (pointing definition), BKG (plus energy binning and "
+        "background) or SPIROS (plus source catalogue and image deconvolution)",
     ),
     image: str | None = typer.Option(None, "--image", "-i", help="Docker image to run"),
     workdir: Path = typer.Option(
@@ -748,7 +735,12 @@ def run_spi(
     ),
 ):
     """Run SPI science analysis pipeline (spi_science_analysis) with native ARM64 container."""
+    if end_level.upper() == "SPIMODFIT":
+        _fail("SPIMODFIT is not built in the OSA images. Use --end-level SPIROS.")
     end_level = _check_level("--end-level", end_level, SPI_LEVELS)
+    # spi_science_analysis has no levels; its steps are switched on one by one, without gaps.
+    run_to_bkg = "yes" if end_level in ("BKG", "SPIROS") else "no"
+    run_to_spiros = "yes" if end_level == "SPIROS" else "no"
     obs_dir = _observation_dir(workdir, og_name)
     scws = _select_scws(scw_input, "SPI")
 
@@ -764,19 +756,7 @@ def run_spi(
 
     bash_pipeline = f"""
     set -e
-    [ -f /init.sh ] && source /init.sh 2>/dev/null || true
-    [ -f /opt/osa/bin/isdc_init_env.sh ] && source /opt/osa/bin/isdc_init_env.sh 2>/dev/null || true
-
-    export ISDC_ENV=/opt/osa
-    export REP_BASE_PROD=/data
-    export CFITSIO_INCLUDE_FILES=/opt/osa/templates
-    export ISDC_REF_CAT="{config.ref_catalog}"
-    export HOME=/home/integral
-    export PFILES="/home/integral/pfiles;/opt/osa/pfiles"
-    mkdir -pv /home/integral/pfiles
-    export DISPLAY=""
-
-    cd /home/integral
+    {_shell_setup()}
 
     echo "=== 1. Initialising Observation Group ({og_name}) ==="
     og_create idxSwg="scw.list" \
@@ -787,9 +767,16 @@ def run_spi(
 
     echo "=== 2. Running spi_science_analysis ==="
     cd obs/{og_name}
+    export ISDC_REF_CAT="{config.ref_catalog}[1]"
     spi_science_analysis \
-        startLevel="{start_level}" \
-        endLevel="{end_level}" \
+        obs_group="og_spi.fits[GROUPING]" \
+        coeff_DOL="" \
+        run_pointing="yes" \
+        run_binning="{run_to_bkg}" \
+        run_background="{run_to_bkg}" \
+        run_simulation="no" \
+        run_cat_extract="{run_to_spiros}" \
+        run_spiros="{run_to_spiros}" \
         IC_Group="/data/idx/ic/ic_master_file.fits[1]" \
         IC_Alias="{ic_alias}"
 

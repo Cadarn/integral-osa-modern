@@ -195,3 +195,47 @@ def test_yes_replaces_results_without_asking(tmp_path, archive, container, instr
     assert result.exit_code == 0, result.output
     assert not old.exists()
     assert (tmp_path / "work" / "scw.list").read_text() == "006000020010.001\n"
+
+
+SPI_STEPS = ["run_pointing", "run_binning", "run_background", "run_cat_extract", "run_spiros"]
+
+
+@pytest.mark.parametrize(
+    ("level", "steps"),
+    [
+        ("POINT", ["yes", "no", "no", "no", "no"]),
+        ("BKG", ["yes", "yes", "yes", "no", "no"]),
+        ("SPIROS", ["yes", "yes", "yes", "yes", "yes"]),
+    ],
+)
+def test_spi_uses_parameters_that_exist(tmp_path, archive, container, level, steps):
+    result = analyse(tmp_path, "spi", "--end-level", level)
+    assert result.exit_code == 0, result.output
+    assert [container.param(step) for step in SPI_STEPS] == steps
+    assert container.param("obs_group") == "og_spi.fits[GROUPING]"
+    assert container.param("startLevel") is None
+    assert container.param("endLevel") is None
+
+
+def test_spimodfit_is_refused_because_it_is_not_built(tmp_path, archive, container):
+    from integral.cli.tui.app import INSTRUMENT_PRODUCT_LEVELS
+
+    result = analyse(tmp_path, "spi", "--end-level", "SPIMODFIT")
+    assert result.exit_code == 1
+    assert "not built" in result.output
+    assert container.commands == []
+    assert {level for _, level in INSTRUMENT_PRODUCT_LEVELS["spi"]} == set(analysis.SPI_LEVELS)
+
+
+@pytest.mark.parametrize("instrument", INSTRUMENTS)
+def test_osa_runs_non_interactively(tmp_path, archive, container, instrument):
+    assert analyse(tmp_path, instrument).exit_code == 0
+    assert "export COMMONSCRIPT=1" in container.commands[-1]
+    assert "export COMMONLOGFILE=+/home/integral/commonlog.txt" in container.commands[-1]
+
+
+def test_omc_offers_ima2(tmp_path, archive, container):
+    help_text = runner.invoke(app, ["analyse", "omc", "--help"], env={"COLUMNS": "200"}).output
+    assert "IMA2" in help_text
+    assert analyse(tmp_path, "omc", "--end-level", "ima2").exit_code == 0
+    assert container.param("endLevel") == "IMA2"

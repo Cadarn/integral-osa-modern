@@ -197,13 +197,10 @@ INSTRUMENT_ENERGY_PRESETS = {
     ],
     "omc": [
         ("V-filter standard (500-600 nm)", "V-filter"),
-        ("Custom optical filter / window...", "custom"),
     ],
     "spi": [
-        ("Standard continuum: 20-40 keV", "20-40"),
-        ("Positron line: 505-517 keV", "505-517"),
-        ("High-energy: 40-1000 keV", "40-1000"),
-        ("Custom energy band...", "custom"),
+        # `analyse spi` has no band option, so OSA always uses its default band.
+        ("OSA default: 20-40 keV", "20-40"),
     ],
 }
 
@@ -222,11 +219,11 @@ INSTRUMENT_PRODUCT_LEVELS = {
     ],
     "omc": [
         ("Photometry & Source Extraction (IMA) [Default]", "IMA"),
+        ("All levels (IMA2, the OSA default end level)", "IMA2"),
         ("Flux Correction only (COR)", "COR"),
     ],
     "spi": [
         ("SPIROS Image & Spectral Deconvolution [Default]", "SPIROS"),
-        ("SPIMODFIT Maximum Likelihood Fitting", "SPIMODFIT"),
         ("Background Modeling (BKG)", "BKG"),
         ("Pointing & Energy Correction (POINT)", "POINT"),
     ],
