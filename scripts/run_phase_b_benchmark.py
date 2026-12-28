@@ -20,6 +20,7 @@ source detection statistics for the Crab, and dumps structured JSON results.
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import time
@@ -40,10 +41,41 @@ app = typer.Typer(help="Phase B Scaling Benchmark Suite")
 console = Console()
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-OUTPUT_BASE = PROJECT_ROOT / "benchmark_runs" / "phase_b"
+# Results from the earlier mixed-version runs (ARM64 11.2 vs x86 11.0) stay in benchmark_runs/phase_b.
+OUTPUT_BASE = PROJECT_ROOT / "benchmark_runs" / "osa11.2"
 
-ARM64_IMAGE = "cadarn/osa:11-native-arm64"
-X86_IMAGE = "cadarn/osa:11-modern-amd64"
+# Every variant is OSA 11.2, so timing and science differences are not version differences.
+#   arm64, x86 : same upstream source, patches and compiler (docker/Dockerfile.native-arm64)
+#   x86-isdc   : unmodified binaries published by ISDC
+VARIANT_IMAGES = {
+    "arm64": "cadarn/osa:11.2-src2-arm64",
+    "x86": "cadarn/osa:11.2-src2-amd64",
+    "x86-isdc": "integralsw/osa:11.2-2-g667521a3-20220403-190332-refcat-43.0-OSA11.0-67-g3ba5a1d",
+}
+VERSIONED_TOOLS = ("ibis_science_analysis", "ibis_isgr_energy", "ii_shadow_build", "ii_skyimage")
+
+
+def image_identity(image: str) -> dict[str, Any]:
+    """Return the immutable ID and registry digests of a local image."""
+    out = subprocess.check_output(["docker", "image", "inspect", image], text=True)
+    info = json.loads(out)[0]
+    return {
+        "id": info["Id"],
+        "repo_digests": info.get("RepoDigests") or [],
+        "architecture": info["Architecture"],
+        "created": info["Created"],
+    }
+
+
+def tool_versions(log_file: Path) -> dict[str, list[str]]:
+    """Read the tool versions that actually ran from an OSA common log."""
+    if not log_file.exists():
+        return {}
+    text = log_file.read_text(errors="replace")
+    return {
+        tool: sorted(set(re.findall(rf"\b{tool}[ _](\d+(?:\.\d+)+)", text)))
+        for tool in VERSIONED_TOOLS
+    }
 
 
 def detect_host_hardware() -> dict[str, Any]:
@@ -343,6 +375,7 @@ def run_single_benchmark(
         "elapsed_seconds": t_elapsed,
         "per_scw_seconds": t_elapsed / len(scws),
         "source_stats": source_data,
+        "tool_versions": tool_versions(workdir / "commonlog.txt"),
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
@@ -354,7 +387,7 @@ def run(
     ),
     repeats: int = typer.Option(3, "--repeats", "-r", help="Number of repeats per test cell"),
     archs: str = typer.Option(
-        "arm64,x86", "--archs", "-a", help="Architectures to test: 'arm64', 'x86', or 'arm64,x86'"
+        "arm64,x86,x86-isdc", "--archs", "-a", help="Variants to test: 'arm64', 'x86', 'x86-isdc'"
     ),
     archive_dir: Path | None = typer.Option(
         None, "--archive-dir", "-d", help="Path to science data archive directory"
@@ -393,6 +426,10 @@ def run(
 
     size_tokens = [s.strip().lower() for s in sizes.split(",") if s.strip()]
     arch_list = [a.strip().lower() for a in archs.split(",") if a.strip()]
+
+    unknown = set(arch_list) - VARIANT_IMAGES.keys()
+    if unknown:
+        raise typer.BadParameter(f"Unknown variants: {', '.join(sorted(unknown))}")
 
     target_sizes = []
     for token in size_tokens:
@@ -440,11 +477,13 @@ def run(
         )
 
         for arch in arch_list:
-            image = ARM64_IMAGE if arch == "arm64" else X86_IMAGE
+            image = VARIANT_IMAGES[arch]
             if arch == "arm64":
                 arch_label = "Native ARM64" if host_is_arm else "Emulated ARM64"
             else:
                 arch_label = "Emulated x86_64" if host_is_arm else "Native x86_64"
+                if arch == "x86-isdc":
+                    arch_label += " (ISDC official)"
 
             timings = []
             runs = []
@@ -471,10 +510,11 @@ def run(
                 "arch": arch,
                 "arch_label": arch_label,
                 "image": image,
+                "image_identity": image_identity(image),
                 "runs": runs,
                 "timings": timings,
                 "mean_seconds": float(np.mean(timings)) if timings else 0.0,
-                "std_seconds": float(np.std(timings)) if len(timings) > 1 else 0.0,
+                "std_seconds": float(np.std(timings, ddof=1)) if len(timings) > 1 else 0.0,
                 "min_seconds": float(np.min(timings)) if timings else 0.0,
                 "max_seconds": float(np.max(timings)) if timings else 0.0,
             }

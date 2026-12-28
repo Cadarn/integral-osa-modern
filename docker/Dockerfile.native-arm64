@@ -10,6 +10,13 @@
 #   5. Copy *.cxx into /opt/osa/include/ so ibis_science_analysis.C can #include "ISDCmain.cxx"
 #   6. Fortran: -fallow-argument-mismatch for legacy argument mismatches
 
+# Upstream source, pinned by checksum. To use a local copy named osa-src.tar.gz instead of
+# downloading it, pass: --build-context osa-src=<directory containing it>
+FROM scratch AS osa-src
+ADD --checksum=sha256:e82d9fa5d2161c65720d922df0777a8b0734b65e5d06864a511a93a6f1db01f7 \
+    https://heasarc.gsfc.nasa.gov/FTP/integral/software/osa11.2-CentOS_7.8.2003_x86_64-src.tar.gz \
+    /osa-src.tar.gz
+
 FROM ubuntu:22.04 AS builder
 
 
@@ -43,10 +50,8 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 
 # ── Download NASA OSA 11.2 Source Code ───────────────────────────────────────
 WORKDIR /src
-RUN wget -q https://heasarc.gsfc.nasa.gov/FTP/integral/software/osa11.2-CentOS_7.8.2003_x86_64-src.tar.gz \
-        -O osa-src.tar.gz && \
-    tar -xzf osa-src.tar.gz && \
-    rm -f osa-src.tar.gz
+RUN --mount=type=bind,from=osa-src,source=/osa-src.tar.gz,target=/tmp/osa-src.tar.gz \
+    tar -xzf /tmp/osa-src.tar.gz
 
 WORKDIR /src/osa
 
@@ -102,7 +107,7 @@ RUN sed -i '/procName = '\''CleanStaInit'\''/a \ \ nullify(distance, pomx, pomy,
         /src/osa/analysis-sw/ibis/ii_map_rebin/ii_map_rebin_aux.f90 && \
     sed -i '/procName = '\''InterUniBand'\''/a \ \ nullify(pomArr)' \
         /src/osa/analysis-sw/ibis/ii_map_rebin/ii_map_rebin_aux.f90 && \
-    sed -i '/procName= '\''ii_skyimage_CONTROL '\''/a \ \ nullify(ImaStatPar, BkgParTab, AttCoeffs, AttSlices, FullAttCoeffVector)\n  nullify(PomAttCoeff, ZeroTab, TimeBins, ActiveScwArray, ChanNums)\n  nullify(InEnergyBands, InToOutBandNums, OutEnergyBands, posAngle, raX)\n  nullify(decX, raZ, decZ, covartab, covar1tab, SliceEnergy, SliceWidth)\n  nullify(TungTab, AluTab, LeadTab, MapExpo, Map, MapPoint, MapVar, pMapVar)\n  nullify(MapSignif, InScwCat, InSimCat, MapPointVar, InSourceList, FilterImage)\n  nullify(FilterSky, skySnr, mapSnr, cleanParTab, Duration, ShdTimes)\n  nullify(ScwImage, ScwCleaImage, ScwResid, ScwNoSou, ScwSignif, ScwVar)\n  nullify(ScwExpo, ThickCorr, OffAxisCorr, OutSourceCat, OutSourceCatFlux)\n  nullify(OutSourceCatLocErr, OutSourceCatFluxErr, OutSourceCatSig, InCatAlpha)\n  nullify(InCatDelta, InCatId, InCatName, InCatFlux, FitDecTab, FitPosX)\n  nullify(AllSouMapFlux, AllSouMapSnr, AllSouList, RawFluxesTab, point_rot_mat)\n  nullify(pointing_table, InCatFixed, OffCorrBins)' \
+    sed -i '/procName= '\''ii_skyimage_CONTROL '\''/a \ \ nullify(ImaStatPar, BkgParTab, AttCoeffs, AttSlices, FullAttCoeffVector)\n  nullify(PomAttCoeff, ZeroTab, TimeBins, ActiveScwArray, ChanNums)\n  nullify(InEnergyBands, InToOutBandNums, OutEnergyBands, posAngle, raX)\n  nullify(decX, raZ, decZ, covartab, covar1tab, SliceEnergy, SliceWidth)\n  nullify(TungTab, AluTab, LeadTab, MapExpo, Map, MapPoint, MapVar, pMapVar)\n  nullify(MapSignif, InScwCat, InSimCat, MapPointVar, InSourceList, FilterImage)\n  nullify(FilterSky, skySnr, mapSnr, cleanParTab, Duration, ShdTimes)\n  nullify(ScwImage, ScwCleaImage, ScwResid, ScwNoSou, ScwSignif, ScwVar)\n  nullify(ScwExpo, ThickCorr, OffAxisCorr, OutSourceCat, OutSourceCatFlux)\n  nullify(OutSourceCatLocErr, OutSourceCatFluxErr, OutSourceCatSig, InCatAlpha)\n  nullify(InCatDelta, InCatId, InCatName, InCatFlux, FitDecTab, FitPosX)\n  nullify(AllSouMapFlux, AllSouMapSnr, AllSouList, RawFluxesTab, point_rot_mat)\n  nullify(pointing_table, InCatFixed, OffCorrBins)\n  nullify(groupShd, groupShdVar, groupShdEffi, Shd, ShdVar, ShdEffi, Maskp)\n  nullify(Rmask, Rmask1, Wei, SourceQualityFlag, xyMapList, xyScwList)' \
         /src/osa/analysis-sw/ibis/ii_skyimage/ii_skyimage_control.f90 && \
     sed -i '/procName = '\''OgOpen'\''/a \ \ nullify(EBins, TBins, Chans, ijd, iijd, gti_start, gti_stop)\n  nullify(true_gtistart, true_gtiend, RaX_p, DecX_p, RaZ_p, DecZ_p)\n  nullify(time_p, tstart_p, tstop_p, num_gti_p, swg_pointer_p)' \
         /src/osa/analysis-sw/ibis/ii_skyimage/ii_skyimage_base.f90 && \
@@ -123,6 +128,23 @@ RUN sed -i '/procName = '\''CleanStaInit'\''/a \ \ nullify(distance, pomx, pomy,
     python3 -c "import re; p='/src/osa/analysis-sw/ibis/ii_skyimage/ii_skyimage_atti.f90'; s=open(p).read(); rep='''If(((is==0).and.(i<=size(FilterImage,1)).and.(j<=size(FilterImage,2)).and.&\n                 (FilterImage(min(i,size(FilterImage,1)),min(j,size(FilterImage,2))))).or.&\n                ((is==1).and.(in<=size(FilterImage,1)).and.(jn<=size(FilterImage,2)).and.&\n                 (FilterImage(min(in,size(FilterImage,1)),min(jn,size(FilterImage,2))))))then'''; pat=re.compile(r'If\(\(\(is==0\)\.and\.\(FilterImage\(i,j\)\)\)\.or\.\s*&\s*\(\(is==1\)\.and\.\(FilterImage\(in,jn\)\)\)\)then', re.I); count=len(pat.findall(s)); s=pat.sub(rep, s); open(p,'w').write(s); print(f'Successfully patched {count} FilterImage bounds occurrences in ii_skyimage_atti.f90'); assert count==6"
 
 
+
+# Patch 10: Clear the pointers and arrays that Patch 8 does not cover
+# Same fault as Patch 8. An unset pointer made ii_skyimage crash on every x86_64 run tested.
+# In gti_attitude, two arrays stay unset when a pointing has no good time intervals.
+RUN set -e; ibis=/src/osa/analysis-sw/ibis; \
+    f=$ibis/ii_lc_extract/ii_lc_extract_control.f90; \
+    sed -i "/^procName= 'CONTROL '/a \ \ nullify(Maskp, Shd, ShdEffi, ShdVar)" $f; \
+    grep -q '^  nullify(Maskp, Shd, ShdEffi, ShdVar)$' $f; \
+    f=$ibis/ii_pif/ii_pif_base.f90; \
+    sed -i "/^procName = 'OgOpen'/a \ \ nullify(RaX_p, DecX_p, RaZ_p, DecZ_p, time_p)\n  nullify(tstart_p, tstop_p, num_gti_p, swg_pointer_p)" $f; \
+    grep -q '^  nullify(tstart_p, tstop_p, num_gti_p, swg_pointer_p)$' $f; \
+    f=$ibis/ii_spectra_extract/ii_spectra_extract_control.f90; \
+    sed -i "/^procName= ' CONTROL '/a \ \ nullify(BkgBins, RaX, DecX, RaZ, DecZ, Maskp)\n  nullify(Shd, ShdEffi, ShdVar, groupShd, groupShdEffi, groupShdVar)" $f; \
+    grep -q '^  nullify(Shd, ShdEffi, ShdVar, groupShd, groupShdEffi, groupShdVar)$' $f; \
+    f=/src/osa/analysis-sw/tools/gti_attitude/attitude.cpp; \
+    sed -i '/memset(obtEnd,   0, hist_numPoint \* sizeof(OBTime\*));/a \   memset(firstGti, 0, hist_numPoint * sizeof(int));\n   memset(afterLastGti, 0, hist_numPoint * sizeof(int));' $f; \
+    grep -q 'memset(afterLastGti, 0' $f
 
 # Patch 9: JEM-X isnan() integer argument compatibility & SPI spigti multiple definition
 RUN sed -i 's/isnan( \*(trigBuffer+iSort) )/isnan( (double)\*(trigBuffer+iSort) )/g' \
