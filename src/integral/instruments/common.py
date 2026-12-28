@@ -9,6 +9,7 @@ from rich.console import Console
 
 from integral.core.config import config
 from integral.core.scw import filter_pointing_scws
+from integral.instruments.jemx_channels import kev_band_to_channels
 
 console = Console()
 
@@ -72,61 +73,22 @@ def parse_energy_bands(band_spec: str) -> tuple[str, str, int]:
 
 
 def parse_jemx_energy_channels(band_spec: str) -> tuple[str, str, int]:
-    """Convert JEM-X energy band specifications (in keV) to JEM-X channel bounds."""
-    parts = [p.strip() for p in band_spec.replace(";", ",").split(",") if p.strip()]
-    if not parts:
-        raise ValueError("JEM-X energy band specification cannot be empty.")
+    """Convert JEM-X energy bands in keV to the PI channel bounds that OSA expects.
 
-    canon = {
-        "3-10": ("46", "82", 1),
-        "10-25": ("83", "159", 1),
-        "3-25": ("46 129", "128 223", 2),
-        "3-10,10-25": ("46 129", "128 223", 2),
-        "3-35": ("46", "223", 1),
-    }
-    clean_key = ",".join(parts).replace(" ", "")
-    if clean_key in canon:
-        return canon[clean_key]
+    "3-10, 10-25" gives ("46 129", "128 <last>", 2). Channels come from the JEM-X EBOUNDS table;
+    see `jemx_channels.describe_channels` for the exact energies a selection covers.
 
-    def _kev_to_chan(e_kev: float) -> int:
-        chan = round(e_kev * 6.4)
-        return max(0, min(255, chan))
-
-    chan_low: list[int] = []
-    chan_high: list[int] = []
-
-    for part in parts:
-        if "-" in part:
-            lo_str, hi_str = part.split("-", 1)
-        elif " " in part.strip():
-            tokens = part.strip().split()
-            if len(tokens) != 2:
-                raise ValueError(f"Cannot parse JEM-X band '{part}'. Use 'Emin-Emax'.")
-            lo_str, hi_str = tokens[0], tokens[1]
-        else:
-            raise ValueError(
-                f"Invalid JEM-X band '{part}'. Expected 'Emin-Emax' in keV (e.g. 3-10)."
-            )
-
-        try:
-            lo_k = float(lo_str.strip())
-            hi_k = float(hi_str.strip())
-        except ValueError as err:
-            raise ValueError(f"Non-numeric energy boundary in '{part}': {err}") from err
-
-        if lo_k >= hi_k:
-            raise ValueError(
-                f"Lower bound ({lo_k} keV) must be less than upper bound ({hi_k} keV)."
-            )
-
-        c_lo = _kev_to_chan(lo_k)
-        c_hi = _kev_to_chan(hi_k)
-        if c_lo >= c_hi:
-            c_hi = c_lo + 1
-        chan_low.append(c_lo)
-        chan_high.append(c_hi)
-
-    return " ".join(str(c) for c in chan_low), " ".join(str(c) for c in chan_high), len(chan_low)
+    Returns (chan_low_str, chan_high_str, n_bins).
+    """
+    mins, maxs, n_bins = parse_energy_bands(band_spec)
+    channels = [
+        kev_band_to_channels(float(lo), float(hi)) for lo, hi in zip(mins.split(), maxs.split())
+    ]
+    return (
+        " ".join(str(first) for first, _ in channels),
+        " ".join(str(last) for _, last in channels),
+        n_bins,
+    )
 
 
 def validate_time_step(time_step: float, timing_mode: str = "standard") -> None:

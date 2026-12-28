@@ -100,18 +100,72 @@ def test_revolution_spec_missing_directory_exits(tmp_path: Path, monkeypatch: py
         _resolve_scw_ids("rev:0099")
 
 
-def test_parse_jemx_energy_channels_standard():
-    from integral_cli.analysis import parse_jemx_energy_channels
+# (channel, E_MIN, E_MAX) read from the EBOUNDS table of jmx1_rmf_grp_0046.fits.
+JEMX_EBOUNDS = [
+    (0, 0.0, 0.06),
+    (46, 3.04, 3.12),
+    (82, 5.92, 6.00),
+    (83, 6.00, 6.08),
+    (128, 9.92, 10.08),
+    (129, 10.08, 10.24),
+    (159, 14.88, 15.04),
+    (160, 15.04, 15.30),
+    (223, 34.52, 34.88),
+    (255, 74.56, 81.92),
+]
 
-    low, high, n = parse_jemx_energy_channels("3-10")
-    assert low == "46"
-    assert high == "82"
-    assert n == 1
 
-    low2, high2, n2 = parse_jemx_energy_channels("3-10, 10-25")
-    assert low2 == "46 129"
-    assert high2 == "128 223"
-    assert n2 == 2
+@pytest.mark.parametrize(("channel", "e_min", "e_max"), JEMX_EBOUNDS)
+def test_jemx_channel_table_matches_ebounds(channel: int, e_min: float, e_max: float):
+    from integral.instruments.jemx_channels import N_CHANNELS, channels_to_kev
+
+    assert N_CHANNELS == 256
+    assert channels_to_kev(channel, channel) == pytest.approx((e_min, e_max))
+
+
+@pytest.mark.parametrize(
+    ("bands", "low", "high"),
+    [
+        ("3-10", "46", "128"),
+        ("3-35", "46", "223"),
+        # The OSA default bands in jemx_science_analysis.par.
+        ("3-6, 6-10, 10-15, 15-35", "46 83 129 160", "82 128 159 223"),
+        ("3-10, 10-25", "46 129", "128 196"),
+        # One band means one band; this used to be split in two.
+        ("3-25", "46", "196"),
+        ("5-7", "71", "95"),
+    ],
+)
+def test_parse_jemx_energy_channels(bands: str, low: str, high: str):
+    from integral.instruments.common import parse_jemx_energy_channels
+
+    assert parse_jemx_energy_channels(bands) == (low, high, len(low.split()))
+
+
+def test_jemx_bands_extract_the_requested_energies():
+    from integral.cli.tui.app import INSTRUMENT_ENERGY_PRESETS
+    from integral.instruments.common import parse_energy_bands, parse_jemx_energy_channels
+    from integral.instruments.jemx_channels import channels_to_kev
+
+    presets = [value for _, value in INSTRUMENT_ENERGY_PRESETS["jemx"] if value != "custom"]
+    for spec in [*presets, "4-8", "20-30"]:
+        lows, highs, _ = parse_jemx_energy_channels(spec)
+        mins, maxs, _ = parse_energy_bands(spec)
+        for low, high, e_min, e_max in zip(
+            lows.split(), highs.split(), mins.split(), maxs.split(), strict=True
+        ):
+            got_min, got_max = channels_to_kev(int(low), int(high))
+            assert got_min == pytest.approx(float(e_min), abs=0.19)
+            assert got_max == pytest.approx(float(e_max), abs=0.19)
+
+
+def test_parse_jemx_energy_channels_rejects_impossible_bands():
+    from integral.instruments.common import parse_jemx_energy_channels
+
+    with pytest.raises(ValueError, match="channel range"):
+        parse_jemx_energy_channels("10-100")
+    with pytest.raises(ValueError, match="narrower than one channel"):
+        parse_jemx_energy_channels("30.1-30.2")
 
 
 def test_validate_time_step_bounds():
