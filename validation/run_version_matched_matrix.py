@@ -9,6 +9,7 @@ because concurrent containers would distort the timings.
 
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -24,8 +25,10 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from run_phase_b_benchmark import VARIANT_IMAGES, image_identity, timing_checks
 
 TEST_DATA = ROOT.parent / "integral_test_data"
-# Same data as integral_data_archive, but with the unedited ic_master_file.fits.
-ARCHIVE = ROOT.parent / "integral_data_archive_osa11.2"
+# Unmodified archive files and the unedited ic_master_file.fits. Set OSA_ARCHIVE to use another copy.
+ARCHIVE = Path(
+    os.environ.get("OSA_ARCHIVE", Path.home() / "science" / "integral_data_archive_clean11.2")
+)
 OUTPUT = ROOT / "validation_runs" / "osa11.2"
 TOOLS = (
     "ibis_science_analysis",

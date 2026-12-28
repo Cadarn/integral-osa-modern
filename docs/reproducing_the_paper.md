@@ -50,13 +50,13 @@ Put these two directories next to your clone of this repository:
 | Directory | Contents |
 | --- | --- |
 | `../integral_test_data` | The official OSA 11.2 test data from ISDC, containing `testdata/` and the reference outputs |
-| `../integral_data_archive_osa11.2` | Calibration files and catalogues, with an **unedited** `ic_master_file.fits` |
+| `../integral_data_archive_clean11.2` | Calibration files and catalogues, with an **unedited** `ic_master_file.fits` |
 
 ISDC's web address did not respond when we last tried it (November 2026). You may need to ask ISDC or ESA for the
 test data.
 
 ```bash
-REP_BASE_PROD=../integral_data_archive_osa11.2 CURRENT_IC=../integral_data_archive_osa11.2 \
+REP_BASE_PROD=../integral_data_archive_clean11.2 CURRENT_IC=../integral_data_archive_clean11.2 \
   uv run integral data download calibration --ic-trees --instruments all -y
 ```
 
@@ -76,10 +76,10 @@ identity, program versions and master-file checksum.
 ### 4. Run the revolution 0060 timing tests
 
 ```bash
-REP_BASE_PROD=../integral_data_archive_osa11.2 CURRENT_IC=../integral_data_archive_osa11.2 \
+REP_BASE_PROD=../integral_data_archive_clean11.2 CURRENT_IC=../integral_data_archive_clean11.2 \
   uv run integral data download revolution 0060 -y
 uv run python scripts/run_phase_b_benchmark.py --sizes 10,25,full --repeats 3 \
-  --archive-dir ../integral_data_archive_osa11.2
+  --archive-dir ../integral_data_archive_clean11.2
 ```
 
 Results go in `benchmark_runs/osa11.2/`. Do not run anything else heavy at the same time.

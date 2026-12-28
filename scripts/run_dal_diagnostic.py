@@ -44,7 +44,7 @@ aws s3 sync "s3://{S3_BUCKET}/caldb/cat/hec/" "$WORKDIR/data/cat/hec/"
 
 echo "=== 3. Running DAL diagnostics inside container ==="
 docker run --rm \\
-    -v "$WORKDIR/data:/data" \\
+    -v "$WORKDIR/data:/data:ro" \\
     {IMAGE} \\
     bash -c '
         set -x

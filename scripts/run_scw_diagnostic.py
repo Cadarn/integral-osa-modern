@@ -87,11 +87,11 @@ echo "=== Executing pipeline inside container ==="
 docker run --rm \
     --ulimit stack=-1:-1 \
     -v "$WORKDIR/run:/home/integral" \
-    -v "$WORKDIR/data/scw:/data/scw" \
-    -v "$WORKDIR/data/aux:/data/aux" \
-    -v "$WORKDIR/data/ic:/data/ic" \
-    -v "$WORKDIR/data/idx:/data/idx" \
-    -v "$WORKDIR/data/cat:/data/cat" \
+    -v "$WORKDIR/data/scw:/data/scw:ro" \
+    -v "$WORKDIR/data/aux:/data/aux:ro" \
+    -v "$WORKDIR/data/ic:/data/ic:ro" \
+    -v "$WORKDIR/data/idx:/data/idx:ro" \
+    -v "$WORKDIR/data/cat:/data/cat:ro" \
     -e HOME=/home/integral \
     {IMAGE} \
     bash /home/integral/run.sh || true
