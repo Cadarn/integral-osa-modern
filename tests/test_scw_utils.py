@@ -1,6 +1,8 @@
 """Tests for the shared ScW pointing-selection helper (used by both local and remote resolution)."""
 
-from integral_cli.scw_utils import filter_pointing_scws
+import pytest
+
+from integral.core.scw import filter_pointing_scws, scw_type
 
 
 def test_filters_to_pointing_scws():
@@ -8,9 +10,30 @@ def test_filters_to_pointing_scws():
     assert filter_pointing_scws(ids, "0060") == ["006000010010", "006000020010"]
 
 
-def test_falls_back_to_all_ids_when_none_are_pointing_scws():
-    ids = ["006000010020", "006000020030"]
-    assert filter_pointing_scws(ids, "0060") == sorted(ids)
+def test_later_subdivisions_of_a_pointing_are_kept():
+    # From ESA's own OSA test data: revolution 0039 stares, so pointing 0002 runs to ...0060.
+    ids = ["003900020020", "003900020030", "003900020041", "003900020052", "003900020060"]
+    assert filter_pointing_scws(ids, "0039") == ["003900020020", "003900020030", "003900020060"]
+
+
+@pytest.mark.parametrize(
+    ("scw_id", "expected"),
+    # SW_TYPE keywords read from the swg.fits files of revolution 0060.
+    [
+        ("006000010010", "POINTING"),
+        ("006001010020", "POINTING"),
+        ("006000010021", "SLEW"),
+        ("006000000041", "SLEW"),
+        ("006000000012", "OTHER"),
+        ("006001010032", "OTHER"),
+    ],
+)
+def test_scw_type_matches_the_sw_type_keyword(scw_id, expected):
+    assert scw_type(scw_id) == expected
+
+
+def test_slews_are_never_used_in_place_of_pointings():
+    assert filter_pointing_scws(["006000010021", "006000010032"], "0060") == []
 
 
 def test_ignores_ids_from_other_revolutions():

@@ -63,11 +63,11 @@ def test_file_path_skips_blank_lines_and_comments(tmp_path: Path):
 def test_revolution_spec_selects_pointing_scws(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     scw_dir = tmp_path / "scw" / "0060"
     scw_dir.mkdir(parents=True)
-    for scw_id in ["006000010010", "006000020010", "006000030030"]:
+    for scw_id in ["006000010010", "006000010021", "006000020010", "006000030032"]:
         (scw_dir / f"{scw_id}.001").mkdir()
     monkeypatch.setenv("REP_BASE_PROD", str(tmp_path))
 
-    # Only the two ScWs ending in "0010" are pointing ScWs and should be selected.
+    # IDs ending in 1 are slews and in 2 are other windows; only pointings are selected.
     assert _resolve_scw_ids("rev:0060") == ["006000010010", "006000020010"]
 
 
@@ -81,17 +81,23 @@ def test_revolution_spec_respects_limit(tmp_path: Path, monkeypatch: pytest.Monk
     assert _resolve_scw_ids("rev:0060:2") == ["006000010010", "006000020010"]
 
 
-def test_revolution_spec_falls_back_when_no_pointing_scws(
+def test_revolution_limit_counts_only_pointings_with_data(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     scw_dir = tmp_path / "scw" / "0060"
-    scw_dir.mkdir(parents=True)
-    # None of these end in "0010", so the fallback (any directory with a long enough name) applies.
-    for scw_id in ["006000010020", "006000020030"]:
-        (scw_dir / f"{scw_id}.001").mkdir()
+    for scw_id, has_data in [
+        ("006000000020", False),
+        ("006000010010", True),
+        ("006000010021", True),
+        ("006000010030", True),
+        ("006000020010", True),
+    ]:
+        (scw_dir / f"{scw_id}.001").mkdir(parents=True)
+        if has_data:
+            (scw_dir / f"{scw_id}.001" / "isgri_events.fits.gz").write_bytes(b"0")
     monkeypatch.setenv("REP_BASE_PROD", str(tmp_path))
 
-    assert _resolve_scw_ids("rev:0060") == ["006000010020", "006000020030"]
+    assert _resolve_scw_ids("rev:0060:2", "IBIS") == ["006000010010", "006000010030"]
 
 
 def test_revolution_spec_missing_directory_exits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

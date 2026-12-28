@@ -8,7 +8,7 @@ import typer
 from rich.console import Console
 
 from integral.core.config import config
-from integral.core.scw import filter_pointing_scws
+from integral.core.scw import filter_pointing_scws, validate_scws_have_data
 from integral.instruments.jemx_channels import kev_band_to_channels
 
 console = Console()
@@ -107,8 +107,11 @@ def validate_time_step(time_step: float, limits: tuple[float, float]) -> None:
         )
 
 
-def resolve_scw_ids(scw_input: str) -> list[str]:
-    """Resolve a revolution spec, scw.list path, comma-separated list, or bare ScW ID into IDs."""
+def resolve_scw_ids(scw_input: str, instrument: str | None = None) -> list[str]:
+    """Resolve a revolution spec, scw.list path, comma-separated list, or bare ScW ID into IDs.
+
+    With an instrument, "rev:0060:10" means the first 10 pointings that have data for it.
+    """
     if scw_input.startswith("rev:"):
         parts = scw_input.split(":")
         rev_id = f"{int(parts[1]):04d}"
@@ -127,6 +130,16 @@ def resolve_scw_ids(scw_input: str) -> list[str]:
             if d.is_dir() and len(d.name.split(".")[0]) == 12
         )
         found_scws = filter_pointing_scws(all_ids, rev_id)
+        if instrument:
+            found_scws, empty = validate_scws_have_data(
+                found_scws, config.rep_base_prod, instrument=instrument
+            )
+            if empty:
+                console.print(
+                    f"[yellow]Notice: {len(empty)} pointing(s) of revolution {rev_id} have no "
+                    f"{instrument} data and are left out: {', '.join(empty[:8])}"
+                    f"{'...' if len(empty) > 8 else ''}[/yellow]"
+                )
         return found_scws[:limit] if limit else found_scws
     elif Path(scw_input).exists():
         return [

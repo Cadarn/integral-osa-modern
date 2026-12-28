@@ -260,7 +260,7 @@ def run_ibis(
     if clean and obs_dir.exists():
         shutil.rmtree(obs_dir)
 
-    scws = _resolve_scw_ids(scw_input)
+    scws = _resolve_scw_ids(scw_input, "IBIS")
 
     # Validate that ScWs contain valid science telemetry (e.g. isgri_events.fits)
     # to prevent ii_skyimage mosaicking segfaults on unobserved/aborted pointings
@@ -474,7 +474,7 @@ def run_jemx(
     if clean and obs_dir.exists():
         shutil.rmtree(obs_dir)
 
-    scws = _resolve_scw_ids(scw_input)
+    scws = _resolve_scw_ids(scw_input, f"JEMX{jemx_unit}")
 
     valid_scws, dropped_scws = validate_scws_have_data(
         scws, config.rep_base_prod, instrument=f"JEMX{jemx_unit}"
@@ -601,7 +601,7 @@ def run_omc(
     if clean and obs_dir.exists():
         shutil.rmtree(obs_dir)
 
-    scws = _resolve_scw_ids(scw_input)
+    scws = _resolve_scw_ids(scw_input, "OMC")
 
     formatted_scws = [f"{s}.001" if (len(s) == 12 and not s.endswith(".001")) else s for s in scws]
     scw_file.write_text("\n".join(formatted_scws) + "\n")
@@ -691,7 +691,7 @@ def run_spi(
     if clean and obs_dir.exists():
         shutil.rmtree(obs_dir)
 
-    scws = _resolve_scw_ids(scw_input)
+    scws = _resolve_scw_ids(scw_input, "SPI")
 
     formatted_scws = [f"{s}.001" if (len(s) == 12 and not s.endswith(".001")) else s for s in scws]
     scw_file.write_text("\n".join(formatted_scws) + "\n")
