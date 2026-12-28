@@ -75,3 +75,17 @@ def test_integral_cli_modules_are_aliases_not_copies():
     assert integral_cli.docker_mgr is integral.core.docker
     assert integral_cli.tui is integral.cli.tui.app
     assert integral_cli.main.app is integral.cli.main.app
+
+
+def test_batch_path_stops_with_a_clear_message(tmp_path):
+    scw_file = tmp_path / "scw.txt"
+    scw_file.write_text("006000010010\n")
+    out = tmp_path / "batches"
+    for command in (
+        ["bash", "pipeline/runner_scw.sh"],
+        [sys.executable, "pipeline/scw_distributor.py", str(scw_file), "-o", str(out)],
+    ):
+        result = subprocess.run(command, capture_output=True, text=True, check=False)
+        assert result.returncode == 1
+        assert "not supported yet" in result.stderr
+    assert not out.exists()
