@@ -22,6 +22,7 @@ from integral.core.calibration import (
     restore_ic_master,
     save_user_profile,
 )
+from integral.core.ic_master import backup_path
 
 console = Console()
 cal_app = typer.Typer(help="Manage calibration profiles and historical replay environments")
@@ -196,18 +197,14 @@ def prune_master_cmd(
         "-m",
         help="Path to ic_master_file.fits. Auto-detects from config or archive if omitted.",
     ),
-    backup: bool = typer.Option(
-        True,
-        "--backup/--no-backup",
-        help="Create a .bak copy of ic_master_file.fits before pruning.",
-    ),
 ):
-    """Prune ic_master_file.fits to resolve DAL error -2004 for partial CALDB downloads."""
+    """Limit ic_master_file.fits to some instruments, to resolve DAL error -2004.
+
+    The original is kept beside it as ic_master_file.fits.bak.
+    """
     inst_list = [i.strip() for i in instruments.split(",")] if instruments else None
     try:
-        kept, orig, target = prune_ic_master(
-            master_file=master_file, instruments=inst_list, backup=backup
-        )
+        kept, orig, target = prune_ic_master(master_file=master_file, instruments=inst_list)
     except Exception as e:
         console.print(f"[bold red]Error pruning master index: {e}[/bold red]")
         raise typer.Exit(code=1)
@@ -217,8 +214,10 @@ def prune_master_cmd(
         f"  Kept [bold]{kept}[/bold] of [bold]{orig}[/bold] entries for instruments: "
         f"[yellow]{', '.join(inst_list) if inst_list else 'auto-detected'}[/yellow]"
     )
-    if backup:
-        console.print(f"  Backup saved to [dim]{target.with_suffix('.fits.bak')}[/dim]")
+    console.print(
+        f"  Original kept at [dim]{backup_path(target.resolve())}[/dim]. "
+        "Undo with `integral cal restore-master`."
+    )
 
 
 @cal_app.command("restore-master")

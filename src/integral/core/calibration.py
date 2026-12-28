@@ -9,6 +9,7 @@ Calibration profile management:
 
 import json
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,7 @@ from pydantic import BaseModel, Field
 from rich.console import Console
 
 from integral.core.config import config
+from integral.core.ic_master import filter_master, index_members, restore_master
 
 console = Console()
 
@@ -186,100 +188,80 @@ def provision_profile_tree(profile: CalibrationProfile, base_archive: Path | Non
     return cal_cache_dir
 
 
+# Start of the index file names each instrument needs. GNRL and INTL live in ic/sc, IREM in ic/irem.
+_IBIS = ["IBIS", "ISGR", "PICS", "COMP", "GNRL", "INTL", "IREM"]
 INSTRUMENT_SUBSYSTEMS: dict[str, list[str]] = {
-    "IBIS": ["IBIS", "ISGR", "PICS", "COMP", "GNRL", "INTL", "IREM"],
-    "ISGRI": ["IBIS", "ISGR", "PICS", "COMP", "GNRL", "INTL", "IREM"],
-    "JEMX": ["JMX1", "JMX2", "JEMX", "GNRL", "INTL"],
-    "JEMX1": ["JMX1", "JEMX", "GNRL", "INTL"],
-    "JEMX2": ["JMX2", "JEMX", "GNRL", "INTL"],
-    "SPI": ["SPI", "GNRL", "INTL"],
+    "IBIS": _IBIS,
+    "ISGRI": _IBIS,
+    "JEMX": ["JMX1", "JMX2", "GNRL", "INTL", "IREM"],
+    "JEMX1": ["JMX1", "GNRL", "INTL", "IREM"],
+    "JEMX2": ["JMX2", "GNRL", "INTL", "IREM"],
+    "JMX1": ["JMX1", "GNRL", "INTL", "IREM"],  # name of the ic/ folder
+    "JMX2": ["JMX2", "GNRL", "INTL", "IREM"],
+    "SPI": ["SPI", "GNRL", "INTL", "IREM"],
     "OMC": ["OMC", "GNRL", "INTL"],
 }
 
 
+def index_filter(instruments: list[str]) -> Callable[[str], bool]:
+    """Return a test that accepts the index files needed by the given instruments."""
+    unknown = [i for i in instruments if i.upper() not in INSTRUMENT_SUBSYSTEMS]
+    if unknown or not instruments:
+        raise ValueError(
+            f"Unknown instrument(s): {', '.join(unknown) or 'none given'}. "
+            f"Choose from {', '.join(INSTRUMENT_SUBSYSTEMS)}."
+        )
+    prefixes = tuple({p for i in instruments for p in INSTRUMENT_SUBSYSTEMS[i.upper()]})
+    return lambda index_file: index_file.startswith(prefixes)
+
+
 def resolve_ic_master_file(path: Path | None = None) -> Path:
-    """Resolve the location of ic_master_file.fits from config or standard locations."""
-    if path and path.exists():
+    """Return the given master file, or the one in the configured archive."""
+    if path is not None:
+        if not path.is_file():
+            raise FileNotFoundError(f"{path} does not exist.")
         return path
-    candidates = [
-        config.rep_base_prod / "idx" / "ic" / "ic_master_file.fits",
-        Path.home() / "experiments" / "integral_data_archive" / "idx" / "ic" / "ic_master_file.fits",
-        Path.home() / "science" / "integral_data_archive" / "idx" / "ic" / "ic_master_file.fits",
-    ]
-    for c in candidates:
-        if c.exists():
-            return c
+    for root in (config.current_ic, config.rep_base_prod):
+        candidate = root / "idx" / "ic" / "ic_master_file.fits"
+        if candidate.is_file():
+            return candidate
     raise FileNotFoundError(
-        "Could not locate ic_master_file.fits. Please specify --master-file or configure rep_base_prod."
+        "Could not find ic_master_file.fits. Give --master-file or set CURRENT_IC."
+    )
+
+
+def detect_ic_instruments(master_file: Path) -> list[str]:
+    """Instruments whose ic/ folder, next to this master's idx/ folder, contains files."""
+    ic_base = master_file.resolve().parents[2] / "ic"
+    if not ic_base.is_dir():
+        return []
+    return sorted(
+        d.name.upper()
+        for d in ic_base.iterdir()
+        if d.name.upper() in INSTRUMENT_SUBSYSTEMS and any(d.rglob("*.fits"))
     )
 
 
 def prune_ic_master(
-    master_file: Path | None = None,
-    instruments: list[str] | None = None,
-    backup: bool = True,
+    master_file: Path | None = None, instruments: list[str] | None = None
 ) -> tuple[int, int, Path]:
-    """Prune ic_master_file.fits to keep only index members for selected instruments.
+    """Limit ic_master_file.fits to the index files of selected instruments.
 
-    This resolves DAL error -2004 (DAL_FILE_NOT_ACCESSIBLE) which occurs when DAL validates
-    index members for instruments not staged in the local IC tree.
+    This avoids DAL error -2004 (DAL_FILE_NOT_ACCESSIBLE), which occurs when the master lists
+    instruments that are not in the local IC tree. The untouched original is kept as
+    ic_master_file.fits.bak, and every call starts from it, so instruments can be added back.
 
     Returns:
         tuple[int, int, Path]: (kept_rows, original_rows, master_file_path)
     """
-    import numpy as np
-
     target = resolve_ic_master_file(master_file)
-    bak = target.with_suffix(".fits.bak")
-
-    # If backup requested and no backup exists yet, create one (preserving the pristine original)
-    if backup and not bak.exists():
-        shutil.copy2(target, bak)
-
-    # Determine allowed prefixes
-    if not instruments:
-        # Auto-detect which instrument directories exist in ic/
-        ic_base = target.parent.parent.parent / "ic"
-        detected = []
-        if ic_base.exists():
-            for inst_dir in ic_base.iterdir():
-                if inst_dir.is_dir() and inst_dir.name.upper() in INSTRUMENT_SUBSYSTEMS:
-                    detected.append(inst_dir.name.upper())
-        instruments = detected if detected else ["IBIS"]
-
-    allowed_prefixes: set[str] = set()
-    for inst in instruments:
-        allowed_prefixes.update(INSTRUMENT_SUBSYSTEMS.get(inst.upper(), [inst.upper()]))
-
-    # Always ensure GNRL, INTL, IREM are kept
-    allowed_prefixes.update(["GNRL", "INTL", "IREM"])
-
-    with fits.open(target, mode="update") as hdul:
-        tbl_idx = None
-        for i, hdu in enumerate(hdul):
-            h: Any = hdu
-            if (
-                h.data is not None
-                and hasattr(h.data, "names")
-                and "MEMBER_LOCATION" in h.data.names
-            ):
-                tbl_idx = i
-                break
-
-        if tbl_idx is None:
-            raise ValueError(f"MEMBER_LOCATION column not found in {target}")
-
-        target_hdu: Any = hdul[tbl_idx]
-        m_data = target_hdu.data
-        orig_len = len(m_data)
-        mask = [
-            any(str(loc).startswith(p) for p in allowed_prefixes)
-            for loc in m_data["MEMBER_LOCATION"]
-        ]
-        target_hdu.data = m_data[np.array(mask)]
-        hdul.flush()
-
-    return sum(mask), orig_len, target
+    if instruments is None:
+        instruments = detect_ic_instruments(target)
+        if not instruments:
+            raise ValueError("No instrument files found in ic/. Name them with --instruments.")
+    removed, _ = filter_master(target, index_filter(instruments))
+    kept = len(index_members(target))
+    return kept, kept + len(removed), target
 
 
 def restore_ic_master(master_file: Path | None = None) -> tuple[Path, Path]:
@@ -289,9 +271,4 @@ def restore_ic_master(master_file: Path | None = None) -> tuple[Path, Path]:
         tuple[Path, Path]: (master_file_path, backup_path)
     """
     target = resolve_ic_master_file(master_file)
-    bak = target.with_suffix(".fits.bak")
-    if not bak.exists():
-        raise FileNotFoundError(f"No backup file found at {bak}")
-
-    shutil.copy2(bak, target)
-    return target, bak
+    return target, restore_master(target)
