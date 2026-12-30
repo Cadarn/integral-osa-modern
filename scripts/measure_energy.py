@@ -82,12 +82,12 @@ def main(
     scws = get_rev60_pointing_scws(archive_dir)[:windows]
     output.mkdir(parents=True, exist_ok=True)
     records = []
+    next_total()  # the first full interval starts here
+    idle_start = next_total()
+    next_total()
+    before = next_total()
     for repeat in range(1, repeats + 1):
         for build, image in VARIANT_IMAGES.items():
-            next_total()  # the interval that contains the end of the last run
-            idle_start = next_total()
-            next_total()
-            before = next_total()
             label = "Native ARM64" if build == "arm64" else "Emulated x86_64"
             result = run_single_benchmark(
                 scws, image, label, f"{build}_rep{repeat}", output / build, archive_dir
@@ -115,6 +115,8 @@ def main(
                 f"{build} rep{repeat} ok={result['success']} {result['elapsed_seconds']:.0f} s, "
                 + ", ".join(f"{key} {value:.2f}" for key, value in energy.items())
             )
+            # The idle time after this run is also the idle time before the next.
+            idle_start, before = after, idle_end
 
 
 if __name__ == "__main__":
