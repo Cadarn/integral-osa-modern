@@ -11,6 +11,7 @@ from pathlib import Path
 
 import boto3
 import typer
+from botocore.config import Config
 from botocore.exceptions import ClientError
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -23,7 +24,7 @@ REGION = "us-east-1"
 MACHINES = {
     "graviton4": ("c8g.2xlarge", "arm64", ["arm64"]),
     "intel": ("c8i.2xlarge", "x86_64", ["x86", "x86-isdc"]),
-    "amd": ("c8a.2xlarge", "x86_64", ["x86", "x86-isdc"]),
+    "amd": ("c7a.2xlarge", "x86_64", ["x86", "x86-isdc"]),
 }
 AMI = "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-"
 
@@ -38,7 +39,8 @@ def main(
     profile: str = typer.Option("IntegralCloudBenchmarkProfile", help="IAM instance profile"),
     dry_run: bool = typer.Option(False, help="Print the jobs without starting them"),
 ) -> None:
-    ec2, ssm = boto3.client("ec2", REGION), boto3.client("ssm", REGION)
+    ec2 = boto3.client("ec2", REGION, config=Config(retries={"total_max_attempts": 1}))
+    ssm = boto3.client("ssm", REGION)
     zones = [s["AvailabilityZone"] for s in ec2.describe_subnets()["Subnets"] if s["DefaultForAz"]]
     for machine, (instance_type, arch, variants) in MACHINES.items():
         image = ssm.get_parameter(Name=AMI + arch)["Parameter"]["Value"]
