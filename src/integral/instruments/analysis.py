@@ -85,7 +85,9 @@ def _check_level(option: str, value: str, allowed: tuple[str, ...]) -> str:
     """Return an analysis level in upper case, or stop if the OSA script does not have it."""
     level = value.upper()
     if level not in allowed:
-        _fail(f"{option} {value} is not a level of this pipeline. Choose from {', '.join(allowed)}.")
+        _fail(
+            f"{option} {value} is not a level of this pipeline. Choose from {', '.join(allowed)}."
+        )
     return level
 
 
@@ -104,9 +106,7 @@ def _select_scws(scw_input: str, instrument: str) -> list[str]:
         _fail(f"Cannot read Science Window input '{scw_input}': {err}")
 
     # Windows without event data make the OSA tools fail, e.g. ii_skyimage segfaults on them.
-    scws, dropped = validate_scws_have_data(
-        requested, config.rep_base_prod, instrument=instrument
-    )
+    scws, dropped = validate_scws_have_data(requested, config.rep_base_prod, instrument=instrument)
     if dropped:
         console.print(
             Panel(
@@ -121,7 +121,13 @@ def _select_scws(scw_input: str, instrument: str) -> list[str]:
 
 
 def _confirm_and_prepare(
-    workdir: Path, obs_dir: Path, scws: list[str], *, clean: bool, interactive: bool, always_ask: bool
+    workdir: Path,
+    obs_dir: Path,
+    scws: list[str],
+    *,
+    clean: bool,
+    interactive: bool,
+    always_ask: bool,
 ) -> None:
     """Ask for confirmation, then clear old results and write scw.list.
 
@@ -413,9 +419,7 @@ def run_ibis(
     det_desc = ", ".join(detectors) if detectors else "None"
 
     timing_info = (
-        f"\n• Timing (LCR):    [cyan]{time_step:g} s bins[/cyan]"
-        if end_level == "LCR"
-        else ""
+        f"\n• Timing (LCR):    [cyan]{time_step:g} s bins[/cyan]" if end_level == "LCR" else ""
     )
 
     setup_panel = Panel(
@@ -650,7 +654,9 @@ def run_omc(
         ...,
         help="Science Window ID (e.g. 006000010010), comma-separated list, or revolution (e.g. 'rev:0060:5')",
     ),
-    start_level: str = typer.Option("COR", "--start-level", help="Start level (COR, GTI, IMA, IMA2)"),
+    start_level: str = typer.Option(
+        "COR", "--start-level", help="Start level (COR, GTI, IMA, IMA2)"
+    ),
     end_level: str = typer.Option("IMA", "--end-level", help="End level (COR, GTI, IMA, IMA2)"),
     image: str | None = typer.Option(None, "--image", "-i", help="Docker image to run"),
     workdir: Path = typer.Option(

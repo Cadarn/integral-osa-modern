@@ -175,7 +175,9 @@ class TreeComparison:
 
 def _fits_products(directory: Path) -> dict[str, Path]:
     """Map product names without .gz to files; the plain file wins if both exist."""
-    files = sorted([*directory.rglob("*.fits.gz"), *directory.rglob("*.fits")], key=str, reverse=True)
+    files = sorted(
+        [*directory.rglob("*.fits.gz"), *directory.rglob("*.fits")], key=str, reverse=True
+    )
     return {str(f.relative_to(directory)).removesuffix(".gz"): f for f in files if f.is_file()}
 
 
@@ -227,7 +229,9 @@ def compare(
         f"{len(result.missing)} missing, {len(result.extra)} only in test"
     )
     if result.ok:
-        console.print(f"[bold green]✓ All products agree within {tolerance:g}: {counts}[/bold green]")
+        console.print(
+            f"[bold green]✓ All products agree within {tolerance:g}: {counts}[/bold green]"
+        )
     elif not (result.passed or result.different or result.missing):
         console.print(f"[bold red]✗ No FITS files found in {ref_dir}.[/bold red]")
         raise typer.Exit(code=1)

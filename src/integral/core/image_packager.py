@@ -260,7 +260,9 @@ def construct_image_tags(
     # Explicit build date tag if requested
     if date_tag:
         dt_str = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d")
-        tags.append(f"{registry_prefix}:{tag_version}-{clean_cal}-{target_arch}-{instrument}-{dt_str}")
+        tags.append(
+            f"{registry_prefix}:{tag_version}-{clean_cal}-{target_arch}-{instrument}-{dt_str}"
+        )
 
     return tags
 
@@ -291,9 +293,7 @@ def build_and_package_instrument(
 
     # Select base image
     base_image = (
-        "cadarn/osa:11-native-arm64"
-        if target_arch == "arm64"
-        else "cadarn/osa:11-modern-amd64"
+        "cadarn/osa:11-native-arm64" if target_arch == "arm64" else "cadarn/osa:11-modern-amd64"
     )
 
     # Determine calibration label
@@ -372,14 +372,18 @@ def build_and_package_instrument(
     cmd.append(str(stage_base))
 
     if dry_run:
-        console.print("\n[yellow]--dry-run enabled: skipping docker build. Command would be:[/yellow]")
+        console.print(
+            "\n[yellow]--dry-run enabled: skipping docker build. Command would be:[/yellow]"
+        )
         console.print(f"[bold cyan]{' '.join(cmd)}[/bold cyan]\n")
     else:
         console.print(f"\n[bold blue]Executing: {' '.join(cmd)}[/bold blue]")
         subprocess.run(cmd, check=True)
         if temporary:
             shutil.rmtree(stage_base)
-        console.print(f"[bold green]✓ Successfully built image tags: {', '.join(build_tags)}[/bold green]")
+        console.print(
+            f"[bold green]✓ Successfully built image tags: {', '.join(build_tags)}[/bold green]"
+        )
 
     # 4. Push Commands / Execution
     push_cmds = [f"docker push {t}" for t in build_tags]

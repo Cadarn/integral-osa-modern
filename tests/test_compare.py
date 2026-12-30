@@ -98,9 +98,7 @@ def test_image_nan_and_faint_pixels_are_not_hidden(tmp_path):
     assert compare_images(ref, ref)
     # A 100% error on a faint pixel, and a NaN where the reference has zero.
     assert not compare_images(ref, write_image(tmp_path / "a.fits", [[1000.0, 1.0], [0.0, 1.0]]))
-    assert not compare_images(
-        ref, write_image(tmp_path / "b.fits", [[1000.0, 0.5], [np.nan, 1.0]])
-    )
+    assert not compare_images(ref, write_image(tmp_path / "b.fits", [[1000.0, 0.5], [np.nan, 1.0]]))
 
 
 def test_missing_products_and_type_changes_fail(tmp_path):

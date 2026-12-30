@@ -30,7 +30,9 @@ def column_name(index_file: str) -> str:
 def _group(name: str, locations: list[str], extra: list[fits.Column] | None = None):
     hdu = fits.BinTableHDU.from_columns(
         [
-            fits.Column(name="MEMBER_NAME", format="20A", array=np.array(["GROUPING"] * len(locations))),
+            fits.Column(
+                name="MEMBER_NAME", format="20A", array=np.array(["GROUPING"] * len(locations))
+            ),
             fits.Column(name="MEMBER_LOCATION", format="80A", array=np.array(locations)),
             *(extra or []),
         ],

@@ -343,7 +343,9 @@ def package_instrument_cmd(
 
     for inst in target_instruments:
         if inst not in INSTRUMENT_SPECS:
-            console.print(f"[bold red]Unknown instrument '{inst}'. Choose from: {list(INSTRUMENT_SPECS.keys())} or 'all'[/bold red]")
+            console.print(
+                f"[bold red]Unknown instrument '{inst}'. Choose from: {list(INSTRUMENT_SPECS.keys())} or 'all'[/bold red]"
+            )
             raise typer.Exit(code=1)
 
     for inst in target_instruments:
@@ -365,4 +367,6 @@ def package_instrument_cmd(
             console.print(f"[bold red]Error: {inst} image not packaged: {err}[/bold red]")
             raise typer.Exit(code=1)
 
-    console.print(f"\n[bold green]✓ Completed packaging {len(target_instruments)} instrument container(s)![/bold green]")
+    console.print(
+        f"\n[bold green]✓ Completed packaging {len(target_instruments)} instrument container(s)![/bold green]"
+    )
