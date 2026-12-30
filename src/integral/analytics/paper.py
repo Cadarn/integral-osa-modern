@@ -13,6 +13,14 @@ import numpy as np
 from matplotlib.figure import Figure
 
 from integral.analytics import figures, residuals, stages, tables
+from integral.analytics.cloud import (
+    CLOUD_DIR,
+    MACHINE_MACROS,
+    MACHINES,
+    Cloud,
+    load_cloud,
+    ratio,
+)
 from integral.analytics.residuals import ImageComparison, SourceComparison, ValueComparison
 from integral.analytics.runs import (
     BENCHMARK_FILE,
@@ -40,6 +48,7 @@ MANIFEST = "manifest.json"
 
 BUILD_MACROS = {"arm64": "Arm", "x86": "Rebuild", "x86-isdc": "Official"}
 INSTRUMENT_MACROS = {"ibis": "Ibis", "jemx": "Jemx", "spi": "Spi", "omc": "Omc"}
+PROCESSOR_FIGURE_WINDOWS = 10  # every build ran three times at this size
 STAGED = ("ibis", "jemx")  # the SPI log has one task, and OMC stages last under 5 s
 
 
@@ -61,6 +70,7 @@ class Analysis:
     stages: dict[tuple[str, str], StageTimes] = field(default_factory=dict)
     scaling_sources: dict[tuple[int, str, str], SourceComparison] = field(default_factory=dict)
     scaling_stages: dict[tuple[int, str], StageTimes] = field(default_factory=dict)
+    cloud: Cloud = field(default_factory=Cloud)
 
     @property
     def times(self) -> dict[tuple[str, str], list[float]]:
@@ -156,6 +166,9 @@ def analyse(settings: Settings, say: Callable[[str], None] = lambda _: None) -> 
     if scaling.usable:
         say("Reading scaling products")
         _add_scaling_products(result)
+    say("Reading cloud runs")
+    result.cloud = load_cloud(settings.results_root, runs, scaling)
+    result.issues += result.cloud.issues
     return result
 
 
@@ -198,6 +211,25 @@ def _add_scaling_products(result: Analysis) -> None:
                 result.scaling_sources[windows, a, b] = residuals.compare_sources(
                     found[a], found[b]
                 )
+
+
+def _processor_rows(a: Analysis, windows: int) -> list[tuple[str, str, float, float | None, bool]]:
+    """Run times on this computer and in the cloud, or nothing unless both exist."""
+    if not a.cloud.usable or not a.scaling.usable or a.scaling.test_data:
+        return []
+    rows = []
+    for build in BUILDS:
+        cell = a.scaling.cell(windows, build)
+        if cell and cell.seconds:
+            emulated = a.settings.execution(build) != "native"
+            rows.append((a.settings.host_cpu, build, cell.mean, cell.deviation, emulated))
+    for machine, label in MACHINES.items():
+        for build in BUILDS:
+            cell = a.cloud.cells.get((machine, build, windows))
+            if cell and cell.seconds:
+                name = label.partition(" (")[0].replace(" ", "\n", 1)
+                rows.append((name, build, cell.mean, cell.deviation, False))
+    return rows
 
 
 # --- figures -----------------------------------------------------------------------------
@@ -245,6 +277,8 @@ def make_figures(a: Analysis) -> dict[str, Figure]:
             made[f"{prefix}fig_scaling_stages"] = figures.stages(
                 {title: panel}, {title: note}, a.execution
             )
+    if rows := _processor_rows(a, PROCESSOR_FIGURE_WINDOWS):
+        made["fig_processors"] = figures.processors(rows, PROCESSOR_FIGURE_WINDOWS)
     return made
 
 
@@ -682,6 +716,36 @@ def _scaling_table(a: Analysis) -> str:
     )
 
 
+def _cloud_table(a: Analysis) -> str:
+    sizes = a.cloud.sizes
+    groups = []
+    for machine, label in MACHINES.items():
+        rows = []
+        for build in BUILDS:
+            cells = [a.cloud.cells.get((machine, build, n)) for n in sizes]
+            if not any(cells):
+                continue
+            row = []
+            for cell in cells:
+                if cell is None or not cell.seconds:
+                    row.append(tables.ABSENT)
+                elif cell.deviation is None:
+                    row.append(f"{cell.mean:.0f}")
+                else:
+                    row.append(tables.with_error(cell.mean, cell.deviation))
+            rows.append(["" if rows else label, BUILD_LABELS[build], *row])
+        groups.append(rows)
+    return tables.tabular(
+        "ll" + "r" * len(sizes),
+        [["Processor", "Build", *(f"{n} windows (s)" for n in sizes)]],
+        groups,
+        [
+            "IBIS/ISGRI on AWS EC2 machines with 8 virtual CPUs and 16 GiB. Nothing is emulated.",
+            "Errors are sample standard deviations, given only where a build ran more than once.",
+        ],
+    )
+
+
 def make_tables(a: Analysis) -> dict[str, str]:
     """Every table that the available results support, by file name."""
     made = {
@@ -708,6 +772,8 @@ def make_tables(a: Analysis) -> dict[str, str]:
     ]
     if groups:
         made["tab_stages"] = _stage_table(groups, a, _repeat_note(a.stages))
+    if a.cloud.usable:
+        made["tab_cloud"] = _cloud_table(a)
     if a.scaling.usable and not a.scaling.test_data:
         made["tab_scaling"] = _scaling_table(a)
         scaled = [
@@ -834,6 +900,34 @@ def make_macros(a: Analysis) -> dict[str, str | None]:
                     )
                     pair = a.scaling_sources.get((n, "arm64", build))
                     out |= _spread_macros(f"{name}Flux", suffix, pair and pair.flux_sigma)
+    if a.cloud.usable:
+        out |= _cloud_macros(a.cloud)
+    return out
+
+
+def _cloud_macros(cloud: Cloud) -> dict[str, str | None]:
+    out: dict[str, str | None] = {
+        "CloudMosaicsCompared": str(cloud.mosaics_compared),
+        "CloudMosaicsEqual": str(cloud.mosaics_equal),
+    }
+    for (machine, build, windows), cell in cloud.cells.items():
+        name = f"Cloud{MACHINE_MACROS[machine]}{BUILD_MACROS[build]}{tables.spell(windows)}"
+        out[f"{name}Seconds"] = f"{cell.mean:.0f}" if cell.seconds else None
+        out[f"{name}Runs"] = str(len(cell.seconds))
+    for windows in cloud.sizes:
+        size = tables.spell(windows)
+        for machine in ("intel", "amd"):
+            name = f"Cloud{MACHINE_MACROS[machine]}"
+            ours = (machine, "x86")
+            slower = ratio(cloud, ("graviton4", "arm64"), ours, windows)
+            out[f"{name}GravitonRatio{size}"] = tables.number(slower)
+            official = ratio(cloud, (machine, "x86-isdc"), ours, windows)
+            out[f"{name}OfficialRatio{size}"] = tables.number(official)
+    for build, pair in cloud.largest.items():
+        name = f"CloudLargest{BUILD_MACROS[build]}"
+        out[f"{name}SourcesMatched"] = str(len(pair.flux_sigma) + pair.without_error)
+        out[f"{name}SourcesUnmatched"] = str(len(pair.only_first) + len(pair.only_second))
+        out |= _spread_macros("CloudLargestFlux", BUILD_MACROS[build], pair.flux_sigma)
     return out
 
 
@@ -845,6 +939,7 @@ def fingerprint(settings: Settings) -> tuple[tuple[str, int], ...]:
     root = settings.results_root
     files = sorted((root / VALIDATION_DIR).glob("*/*/rep_*/run.json"))
     files.append(settings.scaling_test_file or root / BENCHMARK_FILE)
+    files += sorted((root / CLOUD_DIR).glob("*/runs/osa11.2/run_scw*/rep_*/result.json"))
     return tuple((str(f), f.stat().st_mtime_ns) for f in files if f.exists())
 
 

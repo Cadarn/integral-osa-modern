@@ -513,3 +513,30 @@ def scaling(data: Scaling, execution: str) -> Figure:
         if data.test_data:
             top.set_title("TEST DATA: not a result", loc="left", color="#dc3c3d", fontweight="bold")
         return fig
+
+
+def processors(rows: list[tuple[str, str, float, float | None, bool]], windows: int) -> Figure:
+    """Run time of the same work on each processor: (processor, build, mean, spread, emulated)."""
+    with mpl.rc_context(STYLE):
+        names = list(dict.fromkeys(r[0] for r in rows))
+        fig = _figure(SINGLE, 22 + 5.2 * len(rows) + 3 * len(names))
+        ax = fig.subplots()
+        longest = max(r[2] for r in rows)
+        y, ticks = 0.0, []
+        for name in names:
+            group = [r for r in rows if r[0] == name]
+            ticks.append(y + (len(group) - 1) / 2)
+            for _, build, mean, spread, emulated in group:
+                _bar(ax, y, 0.8, build, mean, spread)
+                text = f"{mean:.0f}" + (" emulated" if emulated else "")
+                ax.text(mean + (spread or 0) + longest * 0.015, y, text, va="center", fontsize=7)
+                y += 1
+            y += 0.7
+        ax.set_yticks(ticks, names)
+        ax.tick_params(axis="y", length=0)
+        ax.set_ylim(y - 1.1, -0.7)
+        ax.set_xlim(0, longest * 1.27)
+        ax.set_xlabel(f"Wall-clock time for {windows} science windows (s)")
+        _clean(ax, "x")
+        fig.legend(handles=_build_handles(BUILDS), loc="outside upper left", ncols=1)
+        return fig

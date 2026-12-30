@@ -147,6 +147,7 @@ def _(figures, mo):
         ),
         "fig_scaling": "IBIS/ISGRI run time against number of science windows.",
         "fig_scaling_stages": "Stage times of the largest scaling run.",
+        "fig_processors": "IBIS/ISGRI run time of the same work on each processor.",
     }
     mo.vstack(
         [mo.md("## Figures")]

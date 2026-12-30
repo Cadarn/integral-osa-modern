@@ -14,14 +14,11 @@ Dockerfile or earlier project documents. This page is the correct one.
 | [Build detection, C and C++ syntax](#changes-that-only-make-it-compile) | No | Compiled |
 | [`-finit-local-zero`](#finit-local-zero) | **Yes**: one case found, in an optional fit method | No with/without comparison |
 | [`-fmax-stack-var-size=32768`](#fmax-stack-var-size) | **Possibly, for the same reason** | No with/without comparison |
-| [Other compiler settings](#other-compiler-settings) | Small rounding differences possible | Comparison pending |
+| [Other compiler settings](#other-compiler-settings) | Small rounding differences possible | Yes: see [the comparison](reproducing_the_paper.md) |
 | [Unset pointers, IBIS imaging](#patch-8-unset-pointers-in-ibis-imaging) | Prevents crashes. Not expected to change good results | Yes |
 | [Unset pointers and arrays, other tools](#more-unset-pointers) | As above | Yes: images, spectra and light curves on four science windows |
 | [`FilterImage` limits](#filterimage-limits) | No, with the default settings | By reading the source |
 | [JEM-X calibration version](#calibration-index-edits) | **Yes, for JEM-X** | Documented, not measured |
-
-"Comparison pending" means that it depends on the [matched OSA 11.2 runs](reproducing_the_paper.md), which are not
-finished.
 
 **To undo a change**, delete its `sed` command from the Dockerfile and rebuild. The sections below say where
 undoing it stops the build or brings back a crash. To avoid all of them, use ISDC's own image, `integralsw/osa`.
@@ -183,12 +180,10 @@ number written for such a pointing is now 0. Before, it was unpredictable.
 
 **Undo.** Remove the Patch 10 block.
 
-### An unexplained crash
+### Crashes in `gti_attitude`
 
-`gti_attitude` crashed once on ARM64. We repeated the same call 200 times and it did not crash again. **The cause
-is unknown.** The unset arrays above are one possible explanation, but we have not shown that they caused it.
-If you see this crash, please
-[report it](https://github.com/Cadarn/integral-osa-modern/issues) with the log and the science window list.
+If `gti_attitude` still crashes, check first whether two runs share an archive that OSA can write to. That makes every
+build crash, including the official one. See [Do not share a writable archive](#shared-archive).
 
 ## Calibration index edits
 
