@@ -77,17 +77,21 @@ def main(
     archive_dir: Path = typer.Option(..., help="Science archive"),
     windows: int = typer.Option(10, help="Number of science windows"),
     repeats: int = typer.Option(3, min=1),
+    builds: str = typer.Option(",".join(VARIANT_IMAGES), help="Builds to measure"),
+    first: int = typer.Option(1, help="Number of the first repeat; above 1 adds to the file"),
     output: Path = typer.Option(ROOT / "benchmark_runs" / "osa11.2_energy"),
 ) -> None:
     scws = get_rev60_pointing_scws(archive_dir)[:windows]
     output.mkdir(parents=True, exist_ok=True)
-    records = []
+    earlier = output / "energy.json"
+    records = json.loads(earlier.read_text()) if first > 1 else []
     next_total()  # the first full interval starts here
     idle_start = next_total()
     next_total()
     before = next_total()
-    for repeat in range(1, repeats + 1):
-        for build, image in VARIANT_IMAGES.items():
+    for repeat in range(first, first + repeats):
+        for build in builds.split(","):
+            image = VARIANT_IMAGES[build]
             label = "Native ARM64" if build == "arm64" else "Emulated x86_64"
             result = run_single_benchmark(
                 scws, image, label, f"{build}_rep{repeat}", output / build, archive_dir

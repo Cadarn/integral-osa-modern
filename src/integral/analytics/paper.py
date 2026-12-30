@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -21,6 +22,7 @@ from integral.analytics.cloud import (
     load_cloud,
     ratio,
 )
+from integral.analytics.energy import ENERGY_FILE, Energy, load_energy
 from integral.analytics.residuals import ImageComparison, SourceComparison, ValueComparison
 from integral.analytics.runs import (
     BENCHMARK_FILE,
@@ -71,6 +73,7 @@ class Analysis:
     scaling_sources: dict[tuple[int, str, str], SourceComparison] = field(default_factory=dict)
     scaling_stages: dict[tuple[int, str], StageTimes] = field(default_factory=dict)
     cloud: Cloud = field(default_factory=Cloud)
+    energy: Energy = field(default_factory=Energy)
 
     @property
     def times(self) -> dict[tuple[str, str], list[float]]:
@@ -169,6 +172,8 @@ def analyse(settings: Settings, say: Callable[[str], None] = lambda _: None) -> 
     say("Reading cloud runs")
     result.cloud = load_cloud(settings.results_root, runs, scaling)
     result.issues += result.cloud.issues
+    result.energy = load_energy(settings.results_root)
+    result.issues += result.energy.issues
     return result
 
 
@@ -746,6 +751,47 @@ def _cloud_table(a: Analysis) -> str:
     )
 
 
+def _energy_table(energy: Energy) -> str:
+    rows = [
+        [
+            BUILD_LABELS[build].split(" (")[0],
+            f"{energy.values(build, 'run_watts').mean():.1f}",
+            f"{energy.values(build, 'total_wh').mean():.2f}",
+            f"{energy.values(build, 'extra_wh').mean():.2f}",
+            f"{energy.grams(build).mean():.2f}",
+        ]
+        for build in BUILDS
+    ]
+    return tables.tabular(
+        "lrrrr",
+        [
+            ["", "Power", "Total", "Above idle", r"CO$_2$e"],
+            ["Build", "(W)", "(Wh)", "(Wh)", "(g)"],
+        ],
+        [rows],
+        ["Whole computer, from the totals that macOS keeps."],
+    )
+
+
+def _energy_macros(energy: Energy) -> dict[str, str | None]:
+    scatter = [energy.scatter_percent(build) for build in BUILDS]
+    out: dict[str, str | None] = {
+        "EnergyRepeats": str(energy.repeats),
+        "EnergyRuns": str(energy.runs),
+        "EnergyRunsLeftOut": str(len(energy.issues)),
+        "EnergyScatterPercent": str(math.ceil(max(scatter))),
+    }
+    for build in BUILDS:
+        name = BUILD_MACROS[build]
+        out[f"EnergyWatts{name}"] = f"{energy.values(build, 'run_watts').mean():.1f}"
+        out[f"EnergyIdleWatts{name}"] = f"{energy.values(build, 'idle_watts').mean():.0f}"
+        out[f"EnergyWattHours{name}"] = f"{energy.values(build, 'total_wh').mean():.1f}"
+        out[f"EnergyGrams{name}"] = f"{energy.grams(build).mean():.2f}"
+        if build != "arm64":
+            out[f"EnergySaving{name}"] = f"{energy.saving_percent(build):.0f}"
+    return out
+
+
 def make_tables(a: Analysis) -> dict[str, str]:
     """Every table that the available results support, by file name."""
     made = {
@@ -774,6 +820,8 @@ def make_tables(a: Analysis) -> dict[str, str]:
         made["tab_stages"] = _stage_table(groups, a, _repeat_note(a.stages))
     if a.cloud.usable:
         made["tab_cloud"] = _cloud_table(a)
+    if a.energy.usable:
+        made["tab_energy"] = _energy_table(a.energy)
     if a.scaling.usable and not a.scaling.test_data:
         made["tab_scaling"] = _scaling_table(a)
         scaled = [
@@ -902,6 +950,8 @@ def make_macros(a: Analysis) -> dict[str, str | None]:
                     out |= _spread_macros(f"{name}Flux", suffix, pair and pair.flux_sigma)
     if a.cloud.usable:
         out |= _cloud_macros(a.cloud)
+    if a.energy.usable:
+        out |= _energy_macros(a.energy)
     return out
 
 
@@ -923,6 +973,12 @@ def _cloud_macros(cloud: Cloud) -> dict[str, str | None]:
             out[f"{name}GravitonRatio{size}"] = tables.number(slower)
             official = ratio(cloud, (machine, "x86-isdc"), ours, windows)
             out[f"{name}OfficialRatio{size}"] = tables.number(official)
+    # ARM64 uses less energy only below this share of the other processor's power.
+    if cloud.sizes:
+        for machine in ("intel", "amd"):
+            slower = ratio(cloud, ("graviton4", "arm64"), (machine, "x86"), cloud.sizes[-1])
+            name = f"Cloud{MACHINE_MACROS[machine]}BreakEven"
+            out[name] = None if slower is None else f"{100 / slower:.0f}"
     for build, pair in cloud.largest.items():
         name = f"CloudLargest{BUILD_MACROS[build]}"
         out[f"{name}SourcesMatched"] = str(len(pair.flux_sigma) + pair.without_error)
@@ -940,6 +996,7 @@ def fingerprint(settings: Settings) -> tuple[tuple[str, int], ...]:
     files = sorted((root / VALIDATION_DIR).glob("*/*/rep_*/run.json"))
     files.append(settings.scaling_test_file or root / BENCHMARK_FILE)
     files += sorted((root / CLOUD_DIR).glob("*/runs/osa11.2/run_scw*/rep_*/result.json"))
+    files.append(root / ENERGY_FILE)
     return tuple((str(f), f.stat().st_mtime_ns) for f in files if f.exists())
 
 
