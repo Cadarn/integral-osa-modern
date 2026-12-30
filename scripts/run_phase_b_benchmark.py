@@ -44,6 +44,7 @@ console = Console()
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # Results from the earlier mixed-version runs (ARM64 11.2 vs x86 11.0) stay in benchmark_runs/phase_b.
 OUTPUT_BASE = PROJECT_ROOT / "benchmark_runs" / "osa11.2"
+RESULT_FILE = "result.json"
 
 # Every variant is OSA 11.2, so timing and science differences are not version differences.
 #   arm64, x86 : same upstream source, patches and compiler (docker/Dockerfile.native-arm64)
@@ -252,6 +253,22 @@ def extract_source_stats(mosaic_res_file: Path) -> dict[str, Any]:
     return {"detected": False, "error": "No sources detected"}
 
 
+def saved_result(workdir: Path, image: str) -> dict[str, Any] | None:
+    """Return the saved result of a finished run, including a failed one, or None if there is none.
+
+    A result from another image or Docker version is an error, because its timing is not comparable.
+    """
+    path = workdir / RESULT_FILE
+    if not path.exists():
+        return None
+    result = json.loads(path.read_text())
+    expected = {"image_id": image_identity(image)["id"], "docker_version": docker_version()}
+    found = {key: result.get(key) for key in expected}
+    if found != expected:
+        raise typer.BadParameter(f"Cannot resume {workdir}: it used {found}, not {expected}")
+    return result
+
+
 def run_single_benchmark(
     scws: list[str],
     image: str,
@@ -423,6 +440,9 @@ def run(
     s3_bucket: str | None = typer.Option(
         None, "--s3-bucket", "-b", help="S3 bucket to upload benchmark results to"
     ),
+    resume: bool = typer.Option(
+        False, "--resume", help="Keep runs that already finished, including failed ones"
+    ),
     output_file: Path = typer.Option(
         OUTPUT_BASE / "scaling_results.json", "--output", "-o", help="JSON output path"
     ),
@@ -520,14 +540,21 @@ def run(
                 run_id = f"scw_{n_scw}_{arch}_rep{rep}"
                 workdir = OUTPUT_BASE / f"run_scw{n_scw}_{arch}" / f"rep_{rep}"
 
-                res = run_single_benchmark(
-                    scws=scw_subset,
-                    image=image,
-                    arch_label=arch_label,
-                    run_id=run_id,
-                    workdir=workdir,
-                    archive_dir=archive_path,
-                )
+                res = saved_result(workdir, image) if resume else None
+                if res is None:
+                    res = run_single_benchmark(
+                        scws=scw_subset,
+                        image=image,
+                        arch_label=arch_label,
+                        run_id=run_id,
+                        workdir=workdir,
+                        archive_dir=archive_path,
+                    )
+                    res["image_id"] = image_identity(image)["id"]
+                    res["docker_version"] = docker_version()
+                    (workdir / RESULT_FILE).write_text(json.dumps(res, indent=2))
+                else:
+                    console.print(f"Using the saved result of {run_id}", markup=False)
                 runs.append(res)
                 if res.get("success"):
                     timings.append(res["elapsed_seconds"])
