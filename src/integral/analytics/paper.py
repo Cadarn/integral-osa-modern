@@ -51,6 +51,13 @@ MANIFEST = "manifest.json"
 BUILD_MACROS = {"arm64": "Arm", "x86": "Rebuild", "x86-isdc": "Official"}
 INSTRUMENT_MACROS = {"ibis": "Ibis", "jemx": "Jemx", "spi": "Spi", "omc": "Omc"}
 PROCESSOR_FIGURE_WINDOWS = 10  # every build ran three times at this size
+PROCESSOR_STAGE_WINDOWS = 25  # the longest runs that were repeated on every processor
+PROCESSOR_NAMES = {
+    "apple": "Apple M4 Pro",
+    "intel": "Intel",
+    "amd": "AMD",
+    "graviton4": "Graviton4",
+}
 STAGED = ("ibis", "jemx")  # the SPI log has one task, and OMC stages last under 5 s
 
 
@@ -72,6 +79,7 @@ class Analysis:
     stages: dict[tuple[str, str], StageTimes] = field(default_factory=dict)
     scaling_sources: dict[tuple[int, str, str], SourceComparison] = field(default_factory=dict)
     scaling_stages: dict[tuple[int, str], StageTimes] = field(default_factory=dict)
+    cloud_stages: dict[tuple[str, str], StageTimes] = field(default_factory=dict)
     cloud: Cloud = field(default_factory=Cloud)
     energy: Energy = field(default_factory=Energy)
 
@@ -172,6 +180,7 @@ def analyse(settings: Settings, say: Callable[[str], None] = lambda _: None) -> 
     say("Reading cloud runs")
     result.cloud = load_cloud(settings.results_root, runs, scaling)
     result.issues += result.cloud.issues
+    _add_cloud_stages(result)
     result.energy = load_energy(settings.results_root)
     result.issues += result.energy.issues
     return result
@@ -179,6 +188,17 @@ def analyse(settings: Settings, say: Callable[[str], None] = lambda _: None) -> 
 
 def _unknown_tasks(where: str, tasks: list[str]) -> list[Issue]:
     return [Issue("warn", f"{where}: tasks without a stage: {', '.join(tasks)}.")] if tasks else []
+
+
+def _add_cloud_stages(result: Analysis) -> None:
+    for (machine, build, windows), cell in result.cloud.cells.items():
+        if windows != PROCESSOR_STAGE_WINDOWS:
+            continue
+        logs = [d / "commonlog.txt" for d in cell.timed]
+        timed = [(p, s) for p, s in zip(logs, cell.seconds, strict=True) if p.exists()]
+        if timed:
+            result.cloud_stages[machine, build], unknown = stages.stage_repeats(timed, "ibis")
+            result.issues += _unknown_tasks(f"{MACHINES[machine]}, {BUILD_LABELS[build]}", unknown)
 
 
 def _add_scaling_products(result: Analysis) -> None:
@@ -751,6 +771,64 @@ def _cloud_table(a: Analysis) -> str:
     )
 
 
+def _processor_stages(a: Analysis) -> list[tuple[str, str, StageTimes]]:
+    """Stage times of the same work on every processor, as (processor, build, times)."""
+    times = {
+        ("apple", b): t for (n, b), t in a.scaling_stages.items() if n == PROCESSOR_STAGE_WINDOWS
+    }
+    times |= a.cloud_stages
+    return [(p, b, times[p, b]) for p in PROCESSOR_NAMES for b in BUILDS if (p, b) in times]
+
+
+def _processor_stage_table(a: Analysis) -> str:
+    columns = _processor_stages(a)
+    short = [name for name in stages.STAGES["ibis"] if name in ("Set-up", "Catalogue")]
+    minor = [*short, stages.OTHER, stages.REMAINDER]
+    rows = [
+        [name, *(f"{_mean(times[name]) or 0:.0f}" for _, _, times in columns)]
+        for name in stages.stage_names("ibis")
+        if name not in minor
+    ]
+    rows.append(["Other", *(f"{sum(_mean(t[n]) or 0 for n in minor):.0f}" for _, _, t in columns)])
+    total = ["Total", *(f"{sum(_mean(v) or 0 for v in t.values()):.0f}" for _, _, t in columns)]
+    spans = [(p, sum(q == p for q, _, _ in columns)) for p in dict.fromkeys(c[0] for c in columns)]
+    names = {"arm64": "ARM64", "x86": "Rebuild", "x86-isdc": "Official"}
+    return tables.tabular(
+        "l" + "r" * len(columns),
+        [
+            ["", *(rf"\multicolumn{{{n}}}{{c}}{{{PROCESSOR_NAMES[p]}}}" for p, n in spans)],
+            ["Stage", *(names[b] for _, b, _ in columns)],
+        ],
+        [rows, [total]],
+        [
+            f"IBIS/ISGRI, {PROCESSOR_STAGE_WINDOWS} windows. Mean exclusive seconds per stage.",
+            "The x86-64 builds are translated on the Apple computer and native elsewhere.",
+        ],
+    )
+
+
+def _processor_stage_macros(a: Analysis) -> dict[str, str | None]:
+    """Time in the driver programs, and in everything else, on each processor."""
+    out: dict[str, str | None] = {}
+    seconds: dict[tuple[str, str], tuple[float, float]] = {}
+    for processor, build, times in _processor_stages(a):
+        name = f"Stage{MACHINE_MACROS.get(processor, 'Apple')}{BUILD_MACROS[build]}"
+        driver = _mean(times[stages.DRIVERS]) or 0.0
+        total = sum(_mean(v) or 0.0 for v in times.values())
+        out[f"{name}DriverSeconds"] = f"{driver:.0f}"
+        out[f"{name}DriverPercent"] = f"{100 * driver / total:.0f}"
+        out[f"{name}ToolSeconds"] = f"{total - driver:.0f}"
+        imaging = _mean(times["Imaging and mosaic"]) or 0.0
+        out[f"{name}ImagingSeconds"] = f"{imaging:.0f}"
+        out[f"{name}WithoutImagingSeconds"] = f"{total - imaging:.0f}"
+        seconds[processor, build] = driver, total
+    if ("apple", "arm64") in seconds and ("apple", "x86-isdc") in seconds:
+        ours, official = seconds["apple", "arm64"], seconds["apple", "x86-isdc"]
+        out["StageAppleSavedDriverSeconds"] = f"{official[0] - ours[0]:.0f}"
+        out["StageAppleSavedSeconds"] = f"{official[1] - ours[1]:.0f}"
+    return out
+
+
 def _energy_table(energy: Energy) -> str:
     rows = [
         [
@@ -820,6 +898,8 @@ def make_tables(a: Analysis) -> dict[str, str]:
         made["tab_stages"] = _stage_table(groups, a, _repeat_note(a.stages))
     if a.cloud.usable:
         made["tab_cloud"] = _cloud_table(a)
+    if a.cloud_stages:
+        made["tab_processor_stages"] = _processor_stage_table(a)
     if a.energy.usable:
         made["tab_energy"] = _energy_table(a.energy)
     if a.scaling.usable and not a.scaling.test_data:
@@ -948,8 +1028,17 @@ def make_macros(a: Analysis) -> dict[str, str | None]:
                     )
                     pair = a.scaling_sources.get((n, "arm64", build))
                     out |= _spread_macros(f"{name}Flux", suffix, pair and pair.flux_sigma)
+                    # One source at the very edge of a window has a meaningless flux in every build.
+                    rest = np.sort(pair.flux_sigma)[:-1] if pair else np.empty(0)
+                    out[f"{name}FluxSigmaSecond{suffix}"] = (
+                        tables.bound(float(rest[-1])) if rest.size else None
+                    )
+                    out[f"{name}SourcesOnlyOne{suffix}"] = (
+                        str(len(pair.only_first) + len(pair.only_second)) if pair else None
+                    )
     if a.cloud.usable:
         out |= _cloud_macros(a.cloud)
+        out |= _processor_stage_macros(a)
     if a.energy.usable:
         out |= _energy_macros(a.energy)
     return out
