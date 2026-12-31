@@ -35,7 +35,7 @@ uv run integral analyse spi rev:0060:5
 uv run integral view image <fits-file>
 uv run integral view sources <fits-file>
 uv run integral benchmark <...>
-uv run integral docker build --arch auto
+uv run integral docker build --arch auto   # currently broken: resolves docker/ under src/; use docker build below
 uv run integral docker run
 uv run integral tui                    # interactive terminal UI for launching analyse runs
 
@@ -47,7 +47,11 @@ uv run pyright src
 uv run pytest
 uv run pytest tests/test_analysis.py::test_bare_scw_id_passthrough   # single test
 
-# Docker images (definitions in docker/, matrix built by .github/workflows/docker-build-publish.yml)
+# Documentation site (docs/, MkDocs; docs/internal/ is excluded)
+uv run --group docs mkdocs build --strict
+uv run python scripts/generate_command_reference.py   # after changing a command or its help text
+
+# Docker images (definitions in docker/, CI workflow currently disabled)
 docker build --platform linux/arm64 -t integralsw/osa:11-native-arm64 -f docker/Dockerfile.native-arm64 .
 docker build --platform linux/amd64 -t integralsw/osa:11-modern-amd64 -f docker/Dockerfile.modern .
 ```
@@ -75,8 +79,8 @@ The codebase follows the modern Python `src-layout` centered in `src/integral/` 
 - `calibration.py` — declarative calibration profiles (`CalibrationProfile`, `CalibrationRule`)
   and index filtering engine for historical re-play and modern baselines.
 - `scw.py` — the ScW type convention (last ID digit: `0` pointing, `1` slew, `2` engineering):
-  `filter_pointing_scws()` (every pointing, falling back to all IDs) shared between local and
-  remote resolution, plus `filter_scws_by_type()` / `parse_scw_types()` behind `--scw-types`.
+  `filter_pointing_scws()` (every pointing, never another type) shared between local and remote
+  resolution, plus `filter_scws_by_type()` / `parse_scw_types()` behind `--scw-types`.
 - `batch.py` — partitions Science Window lists into fixed-size JSON batch manifests for distributed
   cloud and Kubernetes batch worker execution.
 
@@ -109,7 +113,7 @@ The codebase follows the modern Python `src-layout` centered in `src/integral/` 
 Used consistently across `analysis.py`, `data_mgr.py`, and `pipeline/scw_distributor.py`:
 a ScW ID is a 12-digit string (e.g. `006000010010`), whose first 4 digits are the revolution
 number (e.g. `0060`). On disk/archive it's suffixed `.001` (e.g. `006000010010.001`). Revolution
-shorthand `rev:0060:10` means "first 10 pointing ScWs (IDs ending `0`) of revolution 0060".
+shorthand `rev:0060:10` means "first 10 pointing ScWs (12th digit `0`) of revolution 0060".
 
 ### Docker images (`docker/`)
 
@@ -117,32 +121,30 @@ Multiple Dockerfiles target different use cases — check which is relevant befo
 - `Dockerfile.native-arm64` — full native ARM64 compile of all instrument binaries (IBIS, JEM-X,
   OMC, SPI), the flagship "no emulation" image. Long build (QEMU cross-compile in CI, ~30–45 min,
   180 min timeout).
-- `Dockerfile.modern` — slim modern x86_64 multi-stage build (Python 3.12 + `uv`, CERN ROOT
-  removed, ~1.02 GB vs ~2.8 GB legacy).
+  Also builds for `linux/amd64`; this is the matched x86_64 OSA 11.2 build.
+- `Dockerfile.modern` — slim x86_64 image (Python 3.12 + `uv`) based on `integralsw/osa:11.0`, so it
+  contains OSA 11.0. Do not use it for comparisons with 11.2.
 - `Dockerfile.batch` — lightweight worker image for Kubernetes batch jobs (`k8s/job-template.yaml`
   runs it via `pipeline/runner_scw.sh`).
-- `Dockerfile.apple-silicon` / `Dockerfile.arm64` / `Dockerfile.x86` — earlier/alternate build
-  variants; `Dockerfile` is the legacy baseline.
+- `legacy/` — earlier build variants, not built.
 - `docker/init.d/*.sh` — sourced in order at container startup (`00-init-writable-home`,
   `10-heasoft`, `20-osa`, `30-python-uv`) to set up ISDC env vars, HEASoft, OSA, and the `uv`
   venv. `docker/init.sh` is the umbrella entrypoint these are chained from.
 
 Native ARM64 recompilation required source patches to the ~20-year-old ISDC codebase (config.guess/
-config.sub ARM64 detection, `-fallow-argument-mismatch` for modern gfortran, reserved-label
-renames, etc.) — see `docs/technical_rebuild_arm64.md` for the full catalogue of build fixes if
-touching the native-arm64 build.
+config.sub ARM64 detection, `-fallow-argument-mismatch` for modern gfortran, unset pointers, etc.).
+`docs/differences_from_osa.md` lists every change; update it whenever you touch the native-arm64 build.
 
 ### CI
 
 Two independent workflows:
-- `.github/workflows/docker-build-publish.yml` — matrix-builds `modern-x86`, `batch-pipeline`
+- `.github/workflows/docker-build-publish.yml.disabled` — disabled. When enabled, matrix-builds `modern-x86`, `batch-pipeline`
   (multi-arch), and `native-arm64` images and pushes to Docker Hub (`integralsw/osa`).
   `native-arm64` only runs on tag pushes or manual dispatch with `build_arm64=true` (it's the slow
   QEMU cross-build) — it is skipped on ordinary PRs/pushes. Uses GHA layer caching
   (`cache-from`/`cache-to: type=gha`) scoped per matrix entry.
-- `.github/workflows/python-ci.yml` — runs `ruff check .`, `pyright src`, and `pytest`, all
-  blocking, on every push/PR touching `src/`, `scripts/`, `pipeline/`, `tests/`, or
-  `pyproject.toml`/`uv.lock`. Type checking uses Pyright rather than mypy — mypy's
+- `.github/workflows/python-ci.yml` — runs `ruff check .`, `pyright src`, `pytest` and a strict docs
+  build, all blocking, on every PR to `main` and push to `main`. Type checking uses Pyright rather than mypy — mypy's
   `ignore_missing_imports` was silently skipping real type
   errors in astropy-touching code (see `viewer.py`/`benchmark.py`'s `# pyright: ignore[...]`
   comments for astropy's own stub imprecisions that Pyright does catch and that are suppressed
@@ -150,10 +152,19 @@ Two independent workflows:
 
 ### Cloud/batch path (`pipeline/`, `k8s/`)
 
+This path does not work as shipped: `Dockerfile.batch` contains no OSA programs, and `runner_scw.sh`
+uses a calibration path and alias that do not exist.
+
 `pipeline/scw_distributor.py` (`integral-distribute`) partitions a ScW list into fixed-size JSON
 batch manifests for parallel workers. `k8s/job-template.yaml` defines the Kubernetes Job that runs
 `Dockerfile.batch` workers against those batches, reading `REP_BASE_PROD`/`CURRENT_IC` from env
 and S3/GCS buckets for data. `pipeline/runner_scw.sh` is the in-container batch entrypoint.
+
+## AWS settings
+
+Never write an account number, bucket name, subnet ID or instance profile into a tracked file. The scripts read
+them from the environment (`scripts/aws_settings.py`). Real values belong in `.env`, which Git ignores;
+`.env.example` lists the names.
 
 ## Key environment variables
 

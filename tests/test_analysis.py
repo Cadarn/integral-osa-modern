@@ -63,12 +63,12 @@ def test_file_path_skips_blank_lines_and_comments(tmp_path: Path):
 def test_revolution_spec_selects_pointing_scws(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     scw_dir = tmp_path / "scw" / "0060"
     scw_dir.mkdir(parents=True)
-    for scw_id in ["006000010010", "006000010020", "006000010031", "006000020012"]:
+    for scw_id in ["006000010010", "006000010021", "006000020010", "006000030032"]:
         (scw_dir / f"{scw_id}.001").mkdir()
     monkeypatch.setenv("REP_BASE_PROD", str(tmp_path))
 
-    # Pointing ScWs have type flag 0 (last digit); every subdivision of a pointing is selected.
-    assert _resolve_scw_ids("rev:0060") == ["006000010010", "006000010020"]
+    # IDs ending in 1 are slews and in 2 are other windows; only pointings are selected.
+    assert _resolve_scw_ids("rev:0060") == ["006000010010", "006000020010"]
 
 
 def test_revolution_spec_respects_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -81,17 +81,23 @@ def test_revolution_spec_respects_limit(tmp_path: Path, monkeypatch: pytest.Monk
     assert _resolve_scw_ids("rev:0060:2") == ["006000010010", "006000020010"]
 
 
-def test_revolution_spec_falls_back_when_no_pointing_scws(
+def test_revolution_limit_counts_only_pointings_with_data(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     scw_dir = tmp_path / "scw" / "0060"
-    scw_dir.mkdir(parents=True)
-    # No pointing ScWs (type flag 0), so the fallback (any directory with a long enough name) applies.
-    for scw_id in ["006000010021", "006000020012"]:
-        (scw_dir / f"{scw_id}.001").mkdir()
+    for scw_id, has_data in [
+        ("006000000020", False),
+        ("006000010010", True),
+        ("006000010021", True),
+        ("006000010030", True),
+        ("006000020010", True),
+    ]:
+        (scw_dir / f"{scw_id}.001").mkdir(parents=True)
+        if has_data:
+            (scw_dir / f"{scw_id}.001" / "isgri_events.fits.gz").write_bytes(b"0")
     monkeypatch.setenv("REP_BASE_PROD", str(tmp_path))
 
-    assert _resolve_scw_ids("rev:0060") == ["006000010021", "006000020012"]
+    assert _resolve_scw_ids("rev:0060:2", "IBIS") == ["006000010010", "006000010030"]
 
 
 def test_revolution_spec_missing_directory_exits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -100,41 +106,84 @@ def test_revolution_spec_missing_directory_exits(tmp_path: Path, monkeypatch: py
         _resolve_scw_ids("rev:0099")
 
 
-def test_parse_jemx_energy_channels_standard():
-    from integral_cli.analysis import parse_jemx_energy_channels
+# (channel, E_MIN, E_MAX) read from the EBOUNDS table of jmx1_rmf_grp_0046.fits.
+JEMX_EBOUNDS = [
+    (0, 0.0, 0.06),
+    (46, 3.04, 3.12),
+    (82, 5.92, 6.00),
+    (83, 6.00, 6.08),
+    (128, 9.92, 10.08),
+    (129, 10.08, 10.24),
+    (159, 14.88, 15.04),
+    (160, 15.04, 15.30),
+    (223, 34.52, 34.88),
+    (255, 74.56, 81.92),
+]
 
-    low, high, n = parse_jemx_energy_channels("3-10")
-    assert low == "46"
-    assert high == "82"
-    assert n == 1
 
-    low2, high2, n2 = parse_jemx_energy_channels("3-10, 10-25")
-    assert low2 == "46 129"
-    assert high2 == "128 223"
-    assert n2 == 2
+@pytest.mark.parametrize(("channel", "e_min", "e_max"), JEMX_EBOUNDS)
+def test_jemx_channel_table_matches_ebounds(channel: int, e_min: float, e_max: float):
+    from integral.instruments.jemx_channels import N_CHANNELS, channels_to_kev
+
+    assert N_CHANNELS == 256
+    assert channels_to_kev(channel, channel) == pytest.approx((e_min, e_max))
 
 
-def test_validate_time_step_bounds():
-    from integral_cli.analysis import validate_time_step
+@pytest.mark.parametrize(
+    ("bands", "low", "high"),
+    [
+        ("3-10", "46", "128"),
+        ("3-35", "46", "223"),
+        # The OSA default bands in jemx_science_analysis.par.
+        ("3-6, 6-10, 10-15, 15-35", "46 83 129 160", "82 128 159 223"),
+        ("3-10, 10-25", "46 129", "128 196"),
+        # One band means one band; this used to be split in two.
+        ("3-25", "46", "196"),
+        ("5-7", "71", "95"),
+    ],
+)
+def test_parse_jemx_energy_channels(bands: str, low: str, high: str):
+    from integral.instruments.common import parse_jemx_energy_channels
 
-    # Positive standard steps succeed
-    validate_time_step(10.0, "standard")
-    validate_time_step(0.5, "standard")
+    assert parse_jemx_energy_channels(bands) == (low, high, len(low.split()))
 
-    # Non-positive steps fail
-    with pytest.raises(ValueError, match="strictly positive"):
-        validate_time_step(0.0, "standard")
-    with pytest.raises(ValueError, match="strictly positive"):
-        validate_time_step(-5.0, "standard")
 
-    # Too small standard step fails
-    with pytest.raises(ValueError, match="too fine"):
-        validate_time_step(0.01, "standard")
+def test_jemx_bands_extract_the_requested_energies():
+    from integral.cli.tui.app import INSTRUMENT_ENERGY_PRESETS
+    from integral.instruments.common import parse_energy_bands, parse_jemx_energy_channels
+    from integral.instruments.jemx_channels import channels_to_kev
 
-    # Fine PIF step succeeds
-    validate_time_step(0.005, "pif")
-    validate_time_step(0.0001, "pif")
+    presets = [value for _, value in INSTRUMENT_ENERGY_PRESETS["jemx"] if value != "custom"]
+    for spec in [*presets, "4-8", "20-30"]:
+        lows, highs, _ = parse_jemx_energy_channels(spec)
+        mins, maxs, _ = parse_energy_bands(spec)
+        for low, high, e_min, e_max in zip(
+            lows.split(), highs.split(), mins.split(), maxs.split(), strict=True
+        ):
+            got_min, got_max = channels_to_kev(int(low), int(high))
+            assert got_min == pytest.approx(float(e_min), abs=0.19)
+            assert got_max == pytest.approx(float(e_max), abs=0.19)
 
-    # Sub-microsecond step fails even in PIF mode
-    with pytest.raises(ValueError, match="cannot be smaller"):
-        validate_time_step(0.000001, "pif")
+
+def test_parse_jemx_energy_channels_rejects_impossible_bands():
+    from integral.instruments.common import parse_jemx_energy_channels
+
+    with pytest.raises(ValueError, match="channel range"):
+        parse_jemx_energy_channels("10-100")
+    with pytest.raises(ValueError, match="narrower than one channel"):
+        parse_jemx_energy_channels("30.1-30.2")
+
+
+def test_validate_time_step_uses_the_osa_limits():
+    from integral.instruments.common import (
+        IBIS_TIME_STEP_LIMITS,
+        JEMX_TIME_STEP_LIMITS,
+        validate_time_step,
+    )
+
+    for good in (0.1, 100.0, 10000.0):
+        validate_time_step(good, IBIS_TIME_STEP_LIMITS)
+    validate_time_step(20000.0, JEMX_TIME_STEP_LIMITS)
+    for bad in (0.0, -5.0, 0.05, 10001.0, float("nan")):
+        with pytest.raises(ValueError, match="not allowed"):
+            validate_time_step(bad, IBIS_TIME_STEP_LIMITS)

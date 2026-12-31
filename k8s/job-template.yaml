@@ -1,6 +1,9 @@
 # ==============================================================================
 # job-template.yaml
-# Kubernetes Batch Job for Scalable, Parallel INTEGRAL Science Window Reduction
+# Kubernetes Batch Job for Parallel INTEGRAL Science Window Reduction
+#
+# NOT SUPPORTED YET. The job stops at once with an error: the batch image does not
+# contain OSA, and workers are not assigned Science Windows. Do not deploy it.
 # ==============================================================================
 
 apiVersion: batch/v1
@@ -11,15 +14,15 @@ metadata:
     app.kubernetes.io/name: integral-osa
     astronomy.integral/workload: batch
 spec:
-  parallelism: 10 # Adjust for desired concurrent workers
-  completions: 10 # Total number of jobs in the batch
-  backoffLimit: 3
+  parallelism: 1 # The job only reports that it is unsupported
+  completions: 1
+  backoffLimit: 0 # Retrying cannot help
   template:
     metadata:
       labels:
         astronomy.integral/workload: batch
     spec:
-      restartPolicy: OnFailure
+      restartPolicy: Never
       tolerations:
         - key: "astronomy.integral/workload"
           operator: "Equal"

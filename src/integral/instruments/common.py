@@ -8,9 +8,16 @@ import typer
 from rich.console import Console
 
 from integral.core.config import config
-from integral.core.scw import filter_pointing_scws
+from integral.core.scw import filter_pointing_scws, validate_scws_have_data
+from integral.instruments.jemx_channels import kev_band_to_channels
 
 console = Console()
+
+# Limits of the OSA light-curve bin parameters, from ibis_science_analysis.par (ILCR_delta_t) and
+# jemx_science_analysis.par (LCR_timeStep, no upper limit).
+IBIS_TIME_STEP_LIMITS = (0.1, 10000.0)
+JEMX_TIME_STEP_LIMITS = (0.1, float("inf"))
+IBIS_DEFAULT_TIME_STEP = 100.0
 
 
 def parse_energy_bands(band_spec: str) -> tuple[str, str, int]:
@@ -72,80 +79,39 @@ def parse_energy_bands(band_spec: str) -> tuple[str, str, int]:
 
 
 def parse_jemx_energy_channels(band_spec: str) -> tuple[str, str, int]:
-    """Convert JEM-X energy band specifications (in keV) to JEM-X channel bounds."""
-    parts = [p.strip() for p in band_spec.replace(";", ",").split(",") if p.strip()]
-    if not parts:
-        raise ValueError("JEM-X energy band specification cannot be empty.")
+    """Convert JEM-X energy bands in keV to the PI channel bounds that OSA expects.
 
-    canon = {
-        "3-10": ("46", "82", 1),
-        "10-25": ("83", "159", 1),
-        "3-25": ("46 129", "128 223", 2),
-        "3-10,10-25": ("46 129", "128 223", 2),
-        "3-35": ("46", "223", 1),
-    }
-    clean_key = ",".join(parts).replace(" ", "")
-    if clean_key in canon:
-        return canon[clean_key]
+    "3-10, 10-25" gives ("46 129", "128 <last>", 2). Channels come from the JEM-X EBOUNDS table;
+    see `jemx_channels.describe_channels` for the exact energies a selection covers.
 
-    def _kev_to_chan(e_kev: float) -> int:
-        chan = round(e_kev * 6.4)
-        return max(0, min(255, chan))
-
-    chan_low: list[int] = []
-    chan_high: list[int] = []
-
-    for part in parts:
-        if "-" in part:
-            lo_str, hi_str = part.split("-", 1)
-        elif " " in part.strip():
-            tokens = part.strip().split()
-            if len(tokens) != 2:
-                raise ValueError(f"Cannot parse JEM-X band '{part}'. Use 'Emin-Emax'.")
-            lo_str, hi_str = tokens[0], tokens[1]
-        else:
-            raise ValueError(
-                f"Invalid JEM-X band '{part}'. Expected 'Emin-Emax' in keV (e.g. 3-10)."
-            )
-
-        try:
-            lo_k = float(lo_str.strip())
-            hi_k = float(hi_str.strip())
-        except ValueError as err:
-            raise ValueError(f"Non-numeric energy boundary in '{part}': {err}") from err
-
-        if lo_k >= hi_k:
-            raise ValueError(
-                f"Lower bound ({lo_k} keV) must be less than upper bound ({hi_k} keV)."
-            )
-
-        c_lo = _kev_to_chan(lo_k)
-        c_hi = _kev_to_chan(hi_k)
-        if c_lo >= c_hi:
-            c_hi = c_lo + 1
-        chan_low.append(c_lo)
-        chan_high.append(c_hi)
-
-    return " ".join(str(c) for c in chan_low), " ".join(str(c) for c in chan_high), len(chan_low)
+    Returns (chan_low_str, chan_high_str, n_bins).
+    """
+    mins, maxs, n_bins = parse_energy_bands(band_spec)
+    channels = [
+        kev_band_to_channels(float(lo), float(hi)) for lo, hi in zip(mins.split(), maxs.split())
+    ]
+    return (
+        " ".join(str(first) for first, _ in channels),
+        " ".join(str(last) for _, last in channels),
+        n_bins,
+    )
 
 
-def validate_time_step(time_step: float, timing_mode: str = "standard") -> None:
-    """Validate lightcurve time step parameter (seconds)."""
-    if time_step <= 0:
-        raise ValueError(f"Time step / bin size must be strictly positive (> 0), got {time_step}s.")
-    if timing_mode == "standard" and time_step < 0.05:
+def validate_time_step(time_step: float, limits: tuple[float, float]) -> None:
+    """Check a light-curve time bin (seconds) against the limits of the OSA parameter."""
+    low, high = limits
+    if not low <= time_step <= high:
+        upper = f" to {high:g}" if high != float("inf") else " or more"
         raise ValueError(
-            f"Standard lightcurve mode time step ({time_step}s) is too fine (< 0.05s) and will cause "
-            "extreme memory/runtime overhead. Use '--timing-mode pif' for high-resolution timing."
-        )
-    if timing_mode == "pif" and time_step < 0.00001:
-        raise ValueError(
-            f"PIF timing step ({time_step}s) cannot be smaller than 10 microseconds (0.00001s)."
+            f"Time step {time_step:g} s is not allowed: OSA light curves need {low:g}{upper} s."
         )
 
 
-def resolve_scw_ids(scw_input: str) -> list[str]:
-    """Resolve a revolution spec, scw.list path, comma-separated list, or bare ScW ID into IDs."""
+def resolve_scw_ids(scw_input: str, instrument: str | None = None) -> list[str]:
+    """Resolve a revolution spec, scw.list path, comma-separated list, or bare ScW ID into IDs.
+
+    With an instrument, "rev:0060:10" means the first 10 pointings that have data for it.
+    """
     if scw_input.startswith("rev:"):
         parts = scw_input.split(":")
         rev_id = f"{int(parts[1]):04d}"
@@ -164,6 +130,16 @@ def resolve_scw_ids(scw_input: str) -> list[str]:
             if d.is_dir() and len(d.name.split(".")[0]) == 12
         )
         found_scws = filter_pointing_scws(all_ids, rev_id)
+        if instrument:
+            found_scws, empty = validate_scws_have_data(
+                found_scws, config.rep_base_prod, instrument=instrument
+            )
+            if empty:
+                console.print(
+                    f"[yellow]Notice: {len(empty)} pointing(s) of revolution {rev_id} have no "
+                    f"{instrument} data and are left out: {', '.join(empty[:8])}"
+                    f"{'...' if len(empty) > 8 else ''}[/yellow]"
+                )
         return found_scws[:limit] if limit else found_scws
     elif Path(scw_input).exists():
         return [

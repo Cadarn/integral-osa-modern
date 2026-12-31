@@ -2,8 +2,10 @@
 Docker manager for building, configuring, and launching INTEGRAL OSA container images.
 """
 
+import json
 import os
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 
 import typer
@@ -14,6 +16,14 @@ from rich.table import Table
 from integral.core.config import config
 
 console = Console()
+# Root of a source checkout: this file is src/integral/core/docker.py. The Dockerfiles are not part
+# of an installed package.
+SOURCE_ROOT = Path(__file__).resolve().parents[3]
+
+# Calibration folder inside images made by `integral docker package`, and the label that marks them.
+BAKED_CALDB = "/opt/osa/caldb"
+CALIBRATION_LABEL = "org.opencontainers.image.calibration_label"
+
 docker_app = typer.Typer(help="Manage and run INTEGRAL OSA Docker container images")
 
 
@@ -29,7 +39,7 @@ def build_image(
     no_cache: bool = typer.Option(False, "--no-cache", help="Build image without using cache"),
 ):
     """Build the optimised INTEGRAL OSA Docker container image for local hardware."""
-    project_root = Path(__file__).resolve().parent.parent.parent
+    project_root = SOURCE_ROOT
     docker_dir = project_root / "docker"
 
     if arch == "auto":
@@ -53,6 +63,13 @@ def build_image(
             else "integralsw/osa:11-modern-amd64"
         )
         platform_arg = "--platform=linux/amd64"
+
+    if not dockerfile.is_file():
+        console.print(
+            f"[bold red]Error: {dockerfile} not found. `integral docker build` needs a source "
+            "checkout of the repository.[/bold red]"
+        )
+        raise typer.Exit(code=1)
 
     console.print(
         Panel(
@@ -86,6 +103,52 @@ def build_image(
     except subprocess.CalledProcessError as e:
         console.print(f"[bold red]✗ Docker build failed with exit code {e.returncode}[/bold red]")
         raise typer.Exit(code=e.returncode)
+
+
+@dataclass(frozen=True)
+class ContainerCalibration:
+    """Where the calibration is inside a container: the mounted archive, or baked into the image."""
+
+    label: str | None = None  # calibration label of a packaged image
+
+    @property
+    def root(self) -> str:
+        return BAKED_CALDB if self.label else "/data"
+
+    @property
+    def master(self) -> str:
+        return f"{self.root}/idx/ic/ic_master_file.fits"
+
+    @property
+    def description(self) -> str:
+        if self.label:
+            return f"{self.label}, packaged in the image"
+        return f"local archive {config.current_ic}"
+
+    def path(self, container_path: str) -> str:
+        """Translate a /data/... calibration or catalogue path to this container."""
+        return self.root + container_path.removeprefix("/data") if self.label else container_path
+
+
+def _platform_flag(image: str) -> str:
+    if "arm64" in image or "apple-silicon" in image:
+        return "--platform=linux/arm64"
+    return "--platform=linux/amd64"
+
+
+def container_calibration(image: str) -> ContainerCalibration:
+    """Find out whether an image brings its own calibration, pulling it first if necessary."""
+    inspect = ["docker", "image", "inspect", "--format", "{{json .Config.Labels}}", image]
+    try:
+        result = subprocess.run(inspect, capture_output=True, text=True, check=False)
+        if result.returncode != 0:
+            console.print(f"[dim]Image {image} is not available locally, pulling it...[/dim]")
+            subprocess.run(["docker", "pull", _platform_flag(image), image], check=True)
+            result = subprocess.run(inspect, capture_output=True, text=True, check=True)
+        labels = json.loads(result.stdout) or {}
+    except (OSError, subprocess.CalledProcessError, ValueError) as err:
+        raise RuntimeError(f"Cannot inspect Docker image {image}: {err}") from err
+    return ContainerCalibration(labels.get(CALIBRATION_LABEL) or None)
 
 
 def find_symlink_targets(base_path: Path) -> set[Path]:
@@ -130,17 +193,17 @@ def run_container(
     uid = os.getuid()
     gid = os.getgid()
 
-    platform_flag = (
-        "--platform=linux/arm64"
-        if ("arm64" in str(chosen_image) or "apple-silicon" in str(chosen_image))
-        else "--platform=linux/amd64"
-    )
+    try:
+        calibration = container_calibration(chosen_image)
+    except RuntimeError as err:
+        console.print(f"[bold red]Error: {err}[/bold red]")
+        raise typer.Exit(code=1)
 
     docker_args = [
         "docker",
         "run",
         "--rm",
-        platform_flag,
+        _platform_flag(chosen_image),
         "--user",
         f"{uid}:{gid}",
         "-v",
@@ -152,12 +215,14 @@ def run_container(
         docker_args.extend(["-v", f"{data_path / 'scw'}:/data/scw:ro"])
     if (data_path / "aux").exists():
         docker_args.extend(["-v", f"{data_path / 'aux'}:/data/aux:ro"])
-    if (ic_path / "ic").exists():
-        docker_args.extend(["-v", f"{ic_path / 'ic'}:/data/ic:ro"])
-    if (ic_path / "idx").exists():
-        docker_args.extend(["-v", f"{ic_path / 'idx'}:/data/idx:ro"])
-    if (data_path / "cat").exists():
-        docker_args.extend(["-v", f"{data_path / 'cat'}:/data/cat:ro"])
+    # A packaged image has its own calibration. Mounting the local one as well would hide mistakes.
+    if not calibration.label:
+        if (ic_path / "ic").exists():
+            docker_args.extend(["-v", f"{ic_path / 'ic'}:/data/ic:ro"])
+        if (ic_path / "idx").exists():
+            docker_args.extend(["-v", f"{ic_path / 'idx'}:/data/idx:ro"])
+        if (data_path / "cat").exists():
+            docker_args.extend(["-v", f"{data_path / 'cat'}:/data/cat:ro"])
 
     # Auto-mount symlink target trees so host symlinks resolve inside container
     symlink_parents = find_symlink_targets(data_path)
@@ -172,6 +237,7 @@ def run_container(
 
     if not command:
         # Interactive session
+        console.print(f"[dim]Calibration: {calibration.description}[/dim]")
         docker_args.extend(
             ["-it", chosen_image, "bash", "-c", "source /init.sh 2>/dev/null || true; exec bash"]
         )
@@ -220,7 +286,7 @@ def package_instrument_cmd(
         "latest",
         "--profile",
         "-p",
-        help="Calibration profile: 'latest' (modern dynamic) or 'esa-2022' (legacy testset)",
+        help="Calibration profile: 'latest' (local archive as it is) or 'esa-2022' (ESA test data baseline; not for SPI)",
     ),
     cal_tag: str | None = typer.Option(
         None,
@@ -277,24 +343,30 @@ def package_instrument_cmd(
 
     for inst in target_instruments:
         if inst not in INSTRUMENT_SPECS:
-            console.print(f"[bold red]Unknown instrument '{inst}'. Choose from: {list(INSTRUMENT_SPECS.keys())} or 'all'[/bold red]")
+            console.print(
+                f"[bold red]Unknown instrument '{inst}'. Choose from: {list(INSTRUMENT_SPECS.keys())} or 'all'[/bold red]"
+            )
             raise typer.Exit(code=1)
 
-    all_built_tags = []
     for inst in target_instruments:
-        tags = build_and_package_instrument(
-            instrument=inst,
-            arch=arch,
-            profile=profile,
-            cal_tag=cal_tag,
-            registry=registry,
-            version=version,
-            date_tag=date_tag,
-            include_digest=not no_digest,
-            dry_run=dry_run,
-            push=push,
-            no_cache=no_cache,
-        )
-        all_built_tags.extend(tags)
+        try:
+            build_and_package_instrument(
+                instrument=inst,
+                arch=arch,
+                profile=profile,
+                cal_tag=cal_tag,
+                registry=registry,
+                version=version,
+                date_tag=date_tag,
+                include_digest=not no_digest,
+                dry_run=dry_run,
+                push=push,
+                no_cache=no_cache,
+            )
+        except (OSError, ValueError, subprocess.CalledProcessError) as err:
+            console.print(f"[bold red]Error: {inst} image not packaged: {err}[/bold red]")
+            raise typer.Exit(code=1)
 
-    console.print(f"\n[bold green]✓ Completed packaging {len(target_instruments)} instrument container(s)![/bold green]")
+    console.print(
+        f"\n[bold green]✓ Completed packaging {len(target_instruments)} instrument container(s)![/bold green]"
+    )

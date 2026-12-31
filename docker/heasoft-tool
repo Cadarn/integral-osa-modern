@@ -1,0 +1,9 @@
+#!/bin/bash
+# Run one HEASoft program in its own environment. Link this file to the program's name.
+# HEASoft has its own libraries and parameter files, which must not leak into OSA.
+export HEADAS=/opt/heasoft/current
+tmp=$(mktemp -d) || exit 1
+trap 'rm -rf "$tmp"' EXIT
+export HOME="$tmp" PFILES="$tmp;$HEADAS/syspfiles" HEADASNOQUERY= HEADASPROMPT=/dev/null
+source "$HEADAS/headas-init.sh"
+"$HEADAS/bin/$(basename "$0")" "$@"

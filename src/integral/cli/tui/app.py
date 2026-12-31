@@ -40,6 +40,12 @@ from textual.widgets import (
 
 from integral.core.config import config
 from integral.core.scw import scw_type
+from integral.instruments.common import (
+    IBIS_DEFAULT_TIME_STEP,
+    IBIS_TIME_STEP_LIMITS,
+    JEMX_TIME_STEP_LIMITS,
+    validate_time_step,
+)
 
 
 class ScwBrowseModal(ModalScreen[list[str] | None]):
@@ -175,12 +181,6 @@ INSTRUMENTS = [
     ("OMC (Optical Monitoring Camera)", "omc"),
 ]
 
-TIMING_MODES = [
-    ("Standard Lightcurve (time bin >= 0.1s)", "standard"),
-    ("Fast / Pulsar Timing (PIF-based mode)", "pif"),
-]
-
-
 INSTRUMENT_ENERGY_PRESETS = {
     "ibis": [
         ("Standard: 18-60 keV (Single band)", "18-60"),
@@ -197,13 +197,10 @@ INSTRUMENT_ENERGY_PRESETS = {
     ],
     "omc": [
         ("V-filter standard (500-600 nm)", "V-filter"),
-        ("Custom optical filter / window...", "custom"),
     ],
     "spi": [
-        ("Standard continuum: 20-40 keV", "20-40"),
-        ("Positron line: 505-517 keV", "505-517"),
-        ("High-energy: 40-1000 keV", "40-1000"),
-        ("Custom energy band...", "custom"),
+        # `analyse spi` has no band option, so OSA always uses its default band.
+        ("OSA default: 20-40 keV", "20-40"),
     ],
 }
 
@@ -222,11 +219,11 @@ INSTRUMENT_PRODUCT_LEVELS = {
     ],
     "omc": [
         ("Photometry & Source Extraction (IMA) [Default]", "IMA"),
+        ("All levels (IMA2, the OSA default end level)", "IMA2"),
         ("Flux Correction only (COR)", "COR"),
     ],
     "spi": [
         ("SPIROS Image & Spectral Deconvolution [Default]", "SPIROS"),
-        ("SPIMODFIT Maximum Likelihood Fitting", "SPIMODFIT"),
         ("Background Modeling (BKG)", "BKG"),
         ("Pointing & Energy Correction (POINT)", "POINT"),
     ],
@@ -509,14 +506,12 @@ class IntegralTUI(App):
                         )
 
                         with Vertical(id="timing_settings_box", classes="hidden"):
-                            yield Static("Timing Analysis Mode:", classes="field-label")
-                            yield Select(TIMING_MODES, value="standard", id="timing_mode")
                             yield Static(
-                                "Time Bin / Step (seconds):",
+                                "Time Bin / Step (seconds, 0.1 or more):",
                                 id="time_step_label",
                                 classes="field-label",
                             )
-                            yield Input(placeholder="e.g. 10.0", value="10.0", id="time_step")
+                            yield Input(placeholder="e.g. 100", value="100.0", id="time_step")
 
                         with Collapsible(
                             title="Advanced Settings", collapsed=True, id="advanced_settings"
@@ -624,32 +619,15 @@ class IntegralTUI(App):
                     inst = str(self.query_one("#instrument", Select).value)
                     time_step_input = self.query_one("#time_step", Input)
                     if not time_step_input.value or time_step_input.value in [
-                        "10.0",
+                        "100.0",
                         "4.0",
-                        "0.01",
                     ]:
-                        time_step_input.value = "4.0" if inst == "jemx" else "10.0"
+                        time_step_input.value = (
+                            "4.0" if inst == "jemx" else str(IBIS_DEFAULT_TIME_STEP)
+                        )
                     timing_box.scroll_visible()
                 else:
                     timing_box.add_class("hidden")
-
-        elif event.select.id == "timing_mode":
-            time_inputs = list(self.query("#time_step"))
-            labels = list(self.query("#time_step_label"))
-            if time_inputs and labels:
-                t_input = self.query_one("#time_step", Input)
-                t_label = self.query_one("#time_step_label", Static)
-
-                if event.value == "pif":
-                    t_label.update("High-Res Time Bin (seconds, PIF mode):")
-                    t_input.placeholder = "e.g. 0.001 (1ms) or 0.01"
-                    if t_input.value in ["10.0", "4.0"]:
-                        t_input.value = "0.005"
-                else:
-                    t_label.update("Time Bin / Step (seconds):")
-                    t_input.placeholder = "e.g. 10.0"
-                    if t_input.value in ["0.005", "0.001"]:
-                        t_input.value = "10.0"
 
         elif event.select.id == "energy_preset":
             custom_input = next(iter(self.query("#custom_bands")), None)
@@ -905,16 +883,16 @@ class IntegralTUI(App):
         argv = [
             sys.executable,
             "-m",
-            "integral_cli.main",
+            "integral.cli.main",
             "analyse",
             instrument,
             scw_input,
             "--og",
             og_name,
+            "--yes",
         ]
 
         if instrument == "ibis":
-            argv.append("--yes")
             if bands and bands != "custom":
                 argv += ["--bands", bands]
             if product_level:
@@ -942,20 +920,11 @@ class IntegralTUI(App):
 
         # Timing analysis parameters (when product_level == LCR)
         if product_level == "LCR":
-            timing_mode = str(self.query_one("#timing_mode", Select).value)
-            time_step_str = self.query_one("#time_step", Input).value.strip() or "10.0"
+            limits = JEMX_TIME_STEP_LIMITS if instrument == "jemx" else IBIS_TIME_STEP_LIMITS
+            time_step_str = self.query_one("#time_step", Input).value.strip()
             try:
-                t_step = float(time_step_str)
-                if t_step <= 0:
-                    raise ValueError("Time step must be strictly positive (> 0).")
-                if timing_mode == "standard" and t_step < 0.05:
-                    raise ValueError(
-                        f"Standard timing step ({t_step}s) too small (< 0.05s). Switch to 'Fast / Pulsar Timing (PIF)' mode for fine sub-second bins."
-                    )
-                if timing_mode == "pif" and t_step < 0.00001:
-                    raise ValueError(
-                        f"PIF timing step ({t_step}s) cannot be smaller than 0.00001s."
-                    )
+                t_step = float(time_step_str or IBIS_DEFAULT_TIME_STEP)
+                validate_time_step(t_step, limits)
             except ValueError as err:
                 self.call_from_thread(
                     self._log, f"[bold red]Timing Parameter Error: {err}[/bold red]"
@@ -964,8 +933,6 @@ class IntegralTUI(App):
                 return
 
             argv += ["--time-step", str(t_step)]
-            if instrument == "ibis":
-                argv += ["--timing-mode", timing_mode]
 
         if workdir_str:
             argv += ["--workdir", workdir_str]

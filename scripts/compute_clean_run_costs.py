@@ -16,13 +16,14 @@ from pathlib import Path
 
 import boto3
 import numpy as np
+from aws_settings import require
 from botocore.exceptions import ClientError
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
 console = Console()
-S3_BUCKET = "your-bucket-name"
+S3_BUCKET = require("INTEGRAL_S3_BUCKET")
 
 # Exact effective AWS rates in us-east-1
 HOURLY_RATES = {

@@ -39,3 +39,14 @@ local_docs/
 overleaf_cache/
 .claude/
 test_dataset/
+
+# Notebook sessions and exported paper figures, tables and numbers
+__marimo__/
+paper_output/
+# Built documentation
+site/
+
+# Local account settings (see .env.example)
+.env
+.env.*
+!.env.example

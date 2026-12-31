@@ -11,7 +11,6 @@ from collections.abc import Awaitable, Callable
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
 
 import httpx
 import typer
@@ -37,6 +36,15 @@ from integral.core.http import (
     describe_error,
     get_with_retry,
 )
+from integral.core.ic_master import (
+    alias_versions,
+    filter_master,
+    index_column_file,
+    index_members,
+    missing_members,
+    original_of,
+    unresolved_versions,
+)
 from integral.core.isla import (
     ISLA_BASE,
     ISLA_MAX_CONCURRENCY,
@@ -45,7 +53,7 @@ from integral.core.isla import (
     isla_list_scws,
 )
 from integral.core.s3 import NASA_HEASARC_S3_BASE, is_s3_url, s3_list, s3_uri_to_https
-from integral.core.scw import filter_pointing_scws, filter_scws_by_type, parse_scw_types
+from integral.core.scw import filter_scws_by_type, parse_scw_types
 from integral.core.transfer_stats import TransferStats, active, record_file
 
 console = Console()
@@ -478,90 +486,51 @@ async def async_download_aux_ref(
 
 
 def clean_ic_master_file(dest_base: Path):
-    """Prune missing instrument indexes from ic_master_file.fits to prevent DAL status -2004 orphan errors."""
+    """Leave out of ic_master_file.fits the indexes whose calibration files are not downloaded.
+
+    OSA stops with DAL error -2004 if the master lists files that do not exist. The original is kept
+    beside the master, and each call starts from it, so later downloads bring indexes back.
+    """
     idx_dir = dest_base / "idx" / "ic"
-    master_path = idx_dir / "ic_master_file.fits"
-    if not master_path.exists():
+    master = idx_dir / "ic_master_file.fits"
+    if not master.exists():
         return
 
+    def is_complete(index_file: str) -> bool:
+        return (idx_dir / index_file).exists() and not missing_members(idx_dir / index_file)
+
     try:
-        from astropy.io import fits
-
-        with fits.open(master_path, mode="update") as master:
-            if len(master) < 3 or "GROUPING" not in master[2].header.get("EXTNAME", ""):  # pyright: ignore[reportAttributeAccessIssue]
-                return
-            data = master[2].data  # pyright: ignore[reportAttributeAccessIssue]
-            keep_indices = []
-            for idx, row in enumerate(data):
-                sub_idx_name = row["MEMBER_LOCATION"]
-                sub_idx_path = idx_dir / sub_idx_name
-                if not sub_idx_path.exists():
-                    continue
-                all_exist = True
-                with fits.open(sub_idx_path) as sub:
-                    for sub_row in sub[1].data:  # pyright: ignore[reportAttributeAccessIssue]
-                        mem_loc = sub_row["MEMBER_LOCATION"]
-                        target = (idx_dir / mem_loc).resolve()
-                        if not target.exists():
-                            all_exist = False
-                            break
-                if all_exist:
-                    keep_indices.append(idx)
-
-            if len(keep_indices) != len(data):
-                new_table = fits.BinTableHDU(
-                    data=data[keep_indices],
-                    header=master[2].header,  # pyright: ignore[reportAttributeAccessIssue]
-                )
-                master[2] = new_table
-                master.flush()
-
-            # Also validate HDU 3 (GNRL-CHAR-LST) active aliases to ensure configured version numbers resolve locally
-            hdu3: Any = master[3] if len(master) >= 4 else None
-            if hdu3 is not None and hdu3.data is not None:
-                d3 = hdu3.data
-                osa_rows = [r for r in d3 if r["MNEMONIC"] == "OSA"]
-                if osa_rows:
-                    active_row = osa_rows[0]
-                    missing_subsystems: list[str] = []
-                    for col in d3.names:
-                        val = active_row[col]
-                        if isinstance(val, (int, float)) and val > 0:
-                            cand_idx = col.replace("_", "-") + "-IDX.fits"
-                            idx_file = idx_dir / cand_idx
-                            if not idx_file.exists():
-                                continue
-                            try:
-                                with fits.open(idx_file) as sub_hdul:
-                                    sub_hdu1: Any = sub_hdul[1] if len(sub_hdul) > 1 else None
-                                    if sub_hdu1 is not None and sub_hdu1.data is not None:
-                                        s_data = sub_hdu1.data
-                                        if "VERSION" in s_data.names:
-                                            matches = s_data[s_data["VERSION"] == val]
-                                            if len(matches) == 0:
-                                                missing_subsystems.append(
-                                                    f"{col} (ver {val} not in {cand_idx})"
-                                                )
-                                            elif "MEMBER_LOCATION" in s_data.names:
-                                                loc = str(matches[0]["MEMBER_LOCATION"])
-                                                target_file = (idx_dir / loc).resolve()
-                                                if not target_file.exists():
-                                                    missing_subsystems.append(
-                                                        f"{col} ({target_file.name} missing)"
-                                                    )
-                            except (OSError, KeyError, ValueError) as sub_err:
-                                console.print(
-                                    f"[dim]Debug: failed checking {idx_file.name}: {sub_err}[/dim]"
-                                )
-                    if missing_subsystems:
-                        console.print(
-                            f"[dim yellow]Notice: {len(missing_subsystems)} calibration subsystem(s) in active alias 'OSA' unresolved: "
-                            f"{', '.join(missing_subsystems[:3])}{'...' if len(missing_subsystems) > 3 else ''}[/dim yellow]"
-                        )
-
-    except Exception as e:
+        original = original_of(master)
+        wanted = [m for m in index_members(original) if is_complete(m)]
+        if wanted != index_members(master):
+            removed, backup = filter_master(master, lambda m: m in wanted)
+            console.print(
+                f"[yellow]Changed {master}:[/yellow] it now lists {len(wanted)} calibration "
+                f"indexes and leaves out {len(removed)} whose files are not downloaded"
+                f"{': ' + ', '.join(removed[:5]) if removed else ''}"
+                f"{', ...' if len(removed) > 5 else ''}.\n"
+                f"The untouched original is {backup}. "
+                "Undo with `integral cal restore-master`.",
+                soft_wrap=True,  # keep the paths in one piece, so they can be copied
+            )
+        # Instruments that are left out were reported above, so only check the listed indexes.
+        versions = {
+            column: version
+            for column, version in alias_versions(master, "OSA").items()
+            if index_column_file(column) in wanted
+        }
+        problems = unresolved_versions(idx_dir, versions)
+    except (OSError, ValueError, KeyError) as e:
         console.print(
-            f"[dim yellow]Notice: ic_master_file pruning check skipped ({e})[/dim yellow]"
+            f"[bold red]Warning: could not match {master} to the downloaded files: {e}[/bold red]\n"
+            "The file was not changed. OSA may stop with DAL error -2004."
+        )
+        return
+
+    if problems:
+        console.print(
+            f"[dim yellow]Notice: {len(problems)} calibration subsystem(s) in active alias 'OSA' "
+            f"unresolved: {', '.join(problems[:3])}{'...' if len(problems) > 3 else ''}[/dim yellow]"
         )
 
 
@@ -1376,12 +1345,7 @@ def download_revolution(
                 lo, hi = id_from or min(all_ids), id_to or max(all_ids)
                 scw_ids += sorted(s for s in all_ids if lo <= s <= hi)
             else:
-                # Pointing-only keeps the historical fallback to every ID when a revolution
-                # has no pointings; an explicit type selection is taken literally.
-                if types == ("pointing",):
-                    picked = filter_pointing_scws(all_ids, rev_id)
-                else:
-                    picked = filter_scws_by_type(all_ids, rev_id, types)
+                picked = filter_scws_by_type(all_ids, rev_id, types)
                 scw_ids += picked[:count] if count else picked
         if not scw_ids:
             console.print(

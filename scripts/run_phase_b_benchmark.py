@@ -20,10 +20,12 @@ source detection statistics for the Crab, and dumps structured JSON results.
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import time
 from datetime import datetime, timezone
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -40,10 +42,64 @@ app = typer.Typer(help="Phase B Scaling Benchmark Suite")
 console = Console()
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-OUTPUT_BASE = PROJECT_ROOT / "benchmark_runs" / "phase_b"
+# Results from the earlier mixed-version runs (ARM64 11.2 vs x86 11.0) stay in benchmark_runs/phase_b.
+OUTPUT_BASE = PROJECT_ROOT / "benchmark_runs" / "osa11.2"
+RESULT_FILE = "result.json"
 
-ARM64_IMAGE = "cadarn/osa:11-native-arm64"
-X86_IMAGE = "cadarn/osa:11-modern-amd64"
+# Every variant is OSA 11.2, so timing and science differences are not version differences.
+#   arm64, x86 : same upstream source, patches and compiler (docker/Dockerfile.native-arm64)
+#   x86-isdc   : unmodified binaries published by ISDC
+VARIANT_IMAGES = {
+    "arm64": "cadarn/osa:11.2-src4-arm64",
+    "x86": "cadarn/osa:11.2-src4-amd64",
+    "x86-isdc": "integralsw/osa:11.2-2-g667521a3-20220403-190332-refcat-43.0-OSA11.0-67-g3ba5a1d",
+}
+VERSIONED_TOOLS = ("ibis_science_analysis", "ibis_isgr_energy", "ii_shadow_build", "ii_skyimage")
+
+
+def docker_version() -> str:
+    """Return the Docker engine version, which can affect timings."""
+    cmd = ["docker", "version", "--format", "{{.Server.Version}}"]
+    return subprocess.check_output(cmd, text=True).strip()
+
+
+def image_identity(image: str) -> dict[str, Any]:
+    """Return the immutable ID and registry digests of a local image."""
+    out = subprocess.check_output(["docker", "image", "inspect", image], text=True)
+    info = json.loads(out)[0]
+    return {
+        "id": info["Id"],
+        "repo_digests": info.get("RepoDigests") or [],
+        "architecture": info["Architecture"],
+        "created": info["Created"],
+    }
+
+
+def tool_versions(log_file: Path) -> dict[str, list[str]]:
+    """Read the tool versions that actually ran from an OSA common log."""
+    if not log_file.exists():
+        return {}
+    text = log_file.read_text(errors="replace")
+    return {
+        tool: sorted(set(re.findall(rf"\b{tool}[ _](\d+(?:\.\d+)+)", text)))
+        for tool in VERSIONED_TOOLS
+    }
+
+
+def timing_checks(elapsed: float, wall: float, log_file: Path) -> dict[str, Any]:
+    """Flag runs interrupted by host sleep: perf_counter stops during sleep on macOS."""
+    text = log_file.read_text(errors="replace") if log_file.exists() else ""
+    stamps = [
+        datetime.fromisoformat(t)
+        for t in re.findall(r"^\w+\s+(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)", text, re.MULTILINE)
+    ]
+    gaps = [(b - a).total_seconds() for a, b in pairwise(stamps)]
+    longest = max(gaps, default=0.0)
+    return {
+        "wall_seconds": wall,
+        "longest_log_gap_seconds": longest,
+        "suspect": wall - elapsed > 2 or longest > 60,
+    }
 
 
 def detect_host_hardware() -> dict[str, Any]:
@@ -197,6 +253,22 @@ def extract_source_stats(mosaic_res_file: Path) -> dict[str, Any]:
     return {"detected": False, "error": "No sources detected"}
 
 
+def saved_result(workdir: Path, image: str) -> dict[str, Any] | None:
+    """Return the saved result of a finished run, including a failed one, or None if there is none.
+
+    A result from another image or Docker version is an error, because its timing is not comparable.
+    """
+    path = workdir / RESULT_FILE
+    if not path.exists():
+        return None
+    result = json.loads(path.read_text())
+    expected = {"image_id": image_identity(image)["id"], "docker_version": docker_version()}
+    found = {key: result.get(key) for key in expected}
+    if found != expected:
+        raise typer.BadParameter(f"Cannot resume {workdir}: it used {found}, not {expected}")
+    return result
+
+
 def run_single_benchmark(
     scws: list[str],
     image: str,
@@ -293,15 +365,15 @@ def run_single_benchmark(
         "-v",
         f"{workdir}:/home/integral",
         "-v",
-        f"{archive_dir}/scw:/data/scw",
+        f"{archive_dir}/scw:/data/scw:ro",
         "-v",
-        f"{archive_dir}/aux:/data/aux",
+        f"{archive_dir}/aux:/data/aux:ro",
         "-v",
-        f"{archive_dir}/ic:/data/ic",
+        f"{archive_dir}/ic:/data/ic:ro",
         "-v",
-        f"{archive_dir}/idx:/data/idx",
+        f"{archive_dir}/idx:/data/idx:ro",
         "-v",
-        f"{archive_dir}/cat:/data/cat",
+        f"{archive_dir}/cat:/data/cat:ro",
         "-e",
         "HOME=/home/integral",
         image,
@@ -311,9 +383,12 @@ def run_single_benchmark(
     ]
 
     console.print(f"[cyan]→ Starting {arch_label} [{run_id}] with {len(scws)} ScWs...[/cyan]")
-    t0 = time.perf_counter()
+    t0, wall0 = time.perf_counter(), time.time()
     proc = subprocess.run(docker_cmd, capture_output=True, text=True, check=False)
     t_elapsed = time.perf_counter() - t0
+    timing = timing_checks(t_elapsed, time.time() - wall0, workdir / "commonlog.txt")
+    if timing["suspect"]:
+        console.print(f"[bold yellow]Timing not usable, run stalled: {timing}[/bold yellow]")
 
     if proc.returncode != 0:
         console.print(
@@ -323,6 +398,7 @@ def run_single_benchmark(
             "success": False,
             "error": proc.stderr[-2000:],
             "elapsed_seconds": t_elapsed,
+            "timing_checks": timing,
             "returncode": proc.returncode,
         }
 
@@ -341,8 +417,10 @@ def run_single_benchmark(
         "scw_count": len(scws),
         "run_id": run_id,
         "elapsed_seconds": t_elapsed,
+        "timing_checks": timing,
         "per_scw_seconds": t_elapsed / len(scws),
         "source_stats": source_data,
+        "tool_versions": tool_versions(workdir / "commonlog.txt"),
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
@@ -354,13 +432,16 @@ def run(
     ),
     repeats: int = typer.Option(3, "--repeats", "-r", help="Number of repeats per test cell"),
     archs: str = typer.Option(
-        "arm64,x86", "--archs", "-a", help="Architectures to test: 'arm64', 'x86', or 'arm64,x86'"
+        "arm64,x86,x86-isdc", "--archs", "-a", help="Variants to test: 'arm64', 'x86', 'x86-isdc'"
     ),
     archive_dir: Path | None = typer.Option(
         None, "--archive-dir", "-d", help="Path to science data archive directory"
     ),
     s3_bucket: str | None = typer.Option(
         None, "--s3-bucket", "-b", help="S3 bucket to upload benchmark results to"
+    ),
+    resume: bool = typer.Option(
+        False, "--resume", help="Keep runs that already finished, including failed ones"
     ),
     output_file: Path = typer.Option(
         OUTPUT_BASE / "scaling_results.json", "--output", "-o", help="JSON output path"
@@ -393,6 +474,10 @@ def run(
 
     size_tokens = [s.strip().lower() for s in sizes.split(",") if s.strip()]
     arch_list = [a.strip().lower() for a in archs.split(",") if a.strip()]
+
+    unknown = set(arch_list) - VARIANT_IMAGES.keys()
+    if unknown:
+        raise typer.BadParameter(f"Unknown variants: {', '.join(sorted(unknown))}")
 
     target_sizes = []
     for token in size_tokens:
@@ -440,11 +525,13 @@ def run(
         )
 
         for arch in arch_list:
-            image = ARM64_IMAGE if arch == "arm64" else X86_IMAGE
+            image = VARIANT_IMAGES[arch]
             if arch == "arm64":
                 arch_label = "Native ARM64" if host_is_arm else "Emulated ARM64"
             else:
                 arch_label = "Emulated x86_64" if host_is_arm else "Native x86_64"
+                if arch == "x86-isdc":
+                    arch_label += " (ISDC official)"
 
             timings = []
             runs = []
@@ -453,14 +540,21 @@ def run(
                 run_id = f"scw_{n_scw}_{arch}_rep{rep}"
                 workdir = OUTPUT_BASE / f"run_scw{n_scw}_{arch}" / f"rep_{rep}"
 
-                res = run_single_benchmark(
-                    scws=scw_subset,
-                    image=image,
-                    arch_label=arch_label,
-                    run_id=run_id,
-                    workdir=workdir,
-                    archive_dir=archive_path,
-                )
+                res = saved_result(workdir, image) if resume else None
+                if res is None:
+                    res = run_single_benchmark(
+                        scws=scw_subset,
+                        image=image,
+                        arch_label=arch_label,
+                        run_id=run_id,
+                        workdir=workdir,
+                        archive_dir=archive_path,
+                    )
+                    res["image_id"] = image_identity(image)["id"]
+                    res["docker_version"] = docker_version()
+                    (workdir / RESULT_FILE).write_text(json.dumps(res, indent=2))
+                else:
+                    console.print(f"Using the saved result of {run_id}", markup=False)
                 runs.append(res)
                 if res.get("success"):
                     timings.append(res["elapsed_seconds"])
@@ -471,10 +565,12 @@ def run(
                 "arch": arch,
                 "arch_label": arch_label,
                 "image": image,
+                "image_identity": image_identity(image),
+                "docker_version": docker_version(),
                 "runs": runs,
                 "timings": timings,
                 "mean_seconds": float(np.mean(timings)) if timings else 0.0,
-                "std_seconds": float(np.std(timings)) if len(timings) > 1 else 0.0,
+                "std_seconds": float(np.std(timings, ddof=1)) if len(timings) > 1 else 0.0,
                 "min_seconds": float(np.min(timings)) if timings else 0.0,
                 "max_seconds": float(np.max(timings)) if timings else 0.0,
             }

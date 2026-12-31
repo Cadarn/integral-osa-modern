@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 
 import boto3
+from aws_settings import require
 from botocore.exceptions import ClientError
 from rich.console import Console
 from rich.panel import Panel
@@ -69,7 +70,7 @@ def get_cost_explorer_breakdown():
 
 def get_empirical_s3_results_spend():
     s3 = boto3.client("s3", region_name="us-east-1")
-    bucket = "your-bucket-name"
+    bucket = require("INTEGRAL_S3_BUCKET")
     resp = s3.list_objects_v2(Bucket=bucket, Prefix="results/")
 
     runs = []

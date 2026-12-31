@@ -16,6 +16,7 @@ import datetime
 import hashlib
 import shutil
 import subprocess
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -25,8 +26,16 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-from integral.core.calibration import get_profile, provision_profile_tree
+from integral.core.calibration import get_profile, index_filter, provision_profile_tree
 from integral.core.config import config
+from integral.core.docker import BAKED_CALDB, CALIBRATION_LABEL
+from integral.core.ic_master import (
+    index_members,
+    missing_members,
+    original_of,
+    sha256_file,
+    write_filtered_master,
+)
 
 console = Console()
 
@@ -86,37 +95,35 @@ def detect_ic_release_tag(ic_archive_path: Path | None = None) -> str:
     archive = (ic_archive_path or config.current_ic).resolve()
     master_path = archive / "idx" / "ic" / "ic_master_file.fits"
 
-    latest_date_str = ""
-    if master_path.exists():
-        try:
-            with fits.open(master_path) as hdul:
-                hdul_any: Any = hdul
-                for ext in hdul_any:
-                    header: Any = getattr(ext, "header", {})
-                    date_val = str(header.get("DATE", ""))
-                    if date_val and date_val > latest_date_str:
-                        latest_date_str = date_val
-        except Exception as e:
-            console.print(f"[dim]Note: could not read date from {master_path}: {e}[/dim]")
-
-    if latest_date_str and len(latest_date_str) >= 7:
-        # e.g. "2025-05-28T08:31:52" -> "ic202505"
-        clean_date = latest_date_str[:10].replace("-", "")
-        return f"ic{clean_date[:6]}"
-
-    # Fallback to year-month from current time if not found
-    return f"ic{datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m')}"
+    with fits.open(master_path) as hdul:
+        hdul_any: Any = hdul
+        latest_date = max(str(hdu.header.get("DATE", "")) for hdu in hdul_any)
+    if len(latest_date) < 7:
+        raise ValueError(f"{master_path} has no DATE. Name the calibration with --cal-tag.")
+    # e.g. "2025-05-28T08:31:52" -> "ic202505"
+    return f"ic{latest_date[:7].replace('-', '')}"
 
 
 def compute_stage_content_digest(stage_dir: Path) -> str:
-    """Compute deterministic short SHA-256 digest of staged calibration files."""
-    files = sorted(stage_dir.rglob("*.fits"))
-    h = hashlib.sha256()
-    stride = max(1, len(files) // 30)
-    for f in files[::stride]:
-        size = f.stat().st_size
-        h.update(f"{f.name}:{size}".encode())
-    return h.hexdigest()[:8]
+    """SHA-256 over the path and the full contents of every staged calibration file."""
+    digest = hashlib.sha256()
+    for top in ("cat", "ic", "idx"):
+        for f in sorted((stage_dir / top).rglob("*"), key=lambda f: f.relative_to(stage_dir).parts):
+            if f.is_file():
+                name = f.relative_to(stage_dir).as_posix()
+                digest.update(f"{sha256_file(f)}  {name}\n".encode())
+    return digest.hexdigest()
+
+
+def _copy_folder(source: Path, target: Path) -> int:
+    """Copy a folder, replacing links by the files they point to. Returns the number of files."""
+    # A link to a place outside the folder would be broken inside the image.
+    if source.is_dir():
+        shutil.copytree(source, target, symlinks=False)
+    count = sum(1 for f in target.rglob("*") if f.is_file())
+    if count == 0:
+        raise FileNotFoundError(f"{source} is missing or empty, so the image would be incomplete.")
+    return count
 
 
 def stage_instrument_calibration_tree(
@@ -128,85 +135,56 @@ def stage_instrument_calibration_tree(
     """Copy only the required IC subdirectories, index files, and catalogs into staging."""
     spec = INSTRUMENT_SPECS[instrument.lower()]
     base_ic = (source_ic_dir or config.current_ic).resolve()
+    if target_stage_dir.exists() and any(target_stage_dir.iterdir()):
+        raise FileExistsError(
+            f"Staging folder {target_stage_dir} is not empty. Files of an earlier build could end "
+            "up in the image."
+        )
 
-    # Resolve profile (legacy vs latest)
     profile = get_profile(profile_name)
-    provisioned_ic = provision_profile_tree(profile, base_archive=base_ic)
-
-    target_stage_dir.mkdir(parents=True, exist_ok=True)
-    stage_ic = target_stage_dir / "ic"
-    stage_idx = target_stage_dir / "idx" / "ic"
-    stage_cat = target_stage_dir / "cat"
-
-    stage_ic.mkdir(parents=True, exist_ok=True)
-    stage_idx.mkdir(parents=True, exist_ok=True)
-    stage_cat.mkdir(parents=True, exist_ok=True)
-
-    copied_counts = {"ic_files": 0, "idx_files": 0, "cat_files": 0}
+    if spec.name in profile.unsupported:
+        raise ValueError(
+            f"Profile '{profile.name}' cannot be used for {spec.display_name}: "
+            f"{profile.unsupported[spec.name]}."
+        )
+    source = provision_profile_tree(profile, base_archive=base_ic)
+    counts = {"ic_files": 0, "idx_files": 0, "cat_files": 0}
 
     # 1. Copy required IC directories
-    src_ic_dir = provisioned_ic / "ic" if (provisioned_ic / "ic").exists() else base_ic / "ic"
-    for dname in spec.ic_dirs:
-        src_sub = src_ic_dir / dname
-        if src_sub.exists():
-            dest_sub = stage_ic / dname
-            if dest_sub.exists():
-                shutil.rmtree(dest_sub)
-            shutil.copytree(src_sub, dest_sub, symlinks=True)
-            copied_counts["ic_files"] += sum(1 for _ in dest_sub.rglob("*") if _.is_file())
+    for name in spec.ic_dirs:
+        counts["ic_files"] += _copy_folder(source / "ic" / name, target_stage_dir / "ic" / name)
 
-    # 2. Copy index files and prune master file for this instrument
-    src_idx_dir = (
-        provisioned_ic / "idx" / "ic"
-        if (provisioned_ic / "idx" / "ic").exists()
-        else base_ic / "idx" / "ic"
+    # 2. Copy index files, and a master file limited to this instrument. The local master may have
+    # been limited to other instruments, so start from its original.
+    stage_idx = target_stage_dir / "idx" / "ic"
+    stage_idx.mkdir(parents=True)
+    source_idx = source / "idx" / "ic"
+    for index_file in source_idx.glob("*-IDX.fits"):
+        shutil.copy2(index_file, stage_idx / index_file.name)
+        counts["idx_files"] += 1
+    stage_master = stage_idx / "ic_master_file.fits"
+    write_filtered_master(
+        original_of(source_idx / "ic_master_file.fits"), stage_master, index_filter([spec.name])
     )
-    if src_idx_dir.exists():
-        for idx_f in src_idx_dir.glob("*.fits"):
-            dest_file = stage_idx / idx_f.name
-            if not dest_file.exists():
-                shutil.copy2(idx_f, dest_file)
-                copied_counts["idx_files"] += 1
-
-        # Prune ic_master_file.fits to keep only index members matching this instrument
-        stage_master = stage_idx / "ic_master_file.fits"
-        if stage_master.exists():
-            instrument_allow_prefixes = {
-                "ibis": ["IBIS", "ISGR", "PICS", "COMP", "GNRL", "INTL", "IREM"],
-                "jemx": ["JMX", "GNRL", "INTL", "IREM"],
-                "omc": ["OMC", "GNRL", "INTL"],
-                "spi": ["SPI", "GNRL", "INTL", "IREM"],
-            }
-            keep_prefixes = instrument_allow_prefixes.get(spec.name, [])
-            if keep_prefixes:
-                try:
-                    with fits.open(stage_master, mode="update") as m_hdul:
-                        m_hdul_any: Any = m_hdul
-                        if len(m_hdul_any) > 2 and getattr(m_hdul_any[2], "data", None) is not None:
-                            m_data: Any = m_hdul_any[2].data
-                            if hasattr(m_data, "names") and "MEMBER_LOCATION" in m_data.names:
-                                mask = [
-                                    any(str(loc).startswith(p) for p in keep_prefixes)
-                                    for loc in m_data["MEMBER_LOCATION"]
-                                ]
-                                import numpy as np
-                                m_hdul_any[2].data = m_data[np.array(mask)]
-                                m_hdul.flush()
-                except Exception as ex:
-                    console.print(f"[dim yellow]Warning: could not prune master index: {ex}[/dim yellow]")
+    counts["idx_files"] += 1
 
     # 3. Copy required catalog directories
-    src_cat_dir = provisioned_ic / "cat" if (provisioned_ic / "cat").exists() else base_ic / "cat"
-    for cname in spec.cat_dirs:
-        src_csub = src_cat_dir / cname
-        if src_csub.exists():
-            dest_csub = stage_cat / cname
-            if dest_csub.exists():
-                shutil.rmtree(dest_csub)
-            shutil.copytree(src_csub, dest_csub, symlinks=True)
-            copied_counts["cat_files"] += sum(1 for _ in dest_csub.rglob("*") if _.is_file())
+    for name in spec.cat_dirs:
+        counts["cat_files"] += _copy_folder(source / "cat" / name, target_stage_dir / "cat" / name)
 
-    return copied_counts
+    # 4. Check that everything the image refers to is in it
+    if not (target_stage_dir / spec.default_ref_cat).is_file():
+        raise FileNotFoundError(f"Reference catalogue {spec.default_ref_cat} is missing.")
+    for name in index_members(stage_master):
+        if not (stage_idx / name).is_file():
+            raise FileNotFoundError(f"Index file {name} is missing.")
+        missing = missing_members(stage_idx / name)
+        if missing:
+            raise FileNotFoundError(
+                f"{len(missing)} calibration file(s) listed in {name} are missing, "
+                f"e.g. {missing[0]}. Download the full {spec.display_name} calibration first."
+            )
+    return counts
 
 
 def generate_instrument_dockerfile(
@@ -214,6 +192,7 @@ def generate_instrument_dockerfile(
     base_image: str,
     cal_label: str,
     profile_name: str,
+    digest: str | None = None,
 ) -> str:
     """Generate the self-contained Dockerfile content for an instrument with baked IC."""
     spec = INSTRUMENT_SPECS[instrument.lower()]
@@ -230,23 +209,24 @@ FROM {base_image}
 LABEL maintainer="INTEGRAL Modernization Team <cadarn@github>"
 LABEL org.opencontainers.image.title="INTEGRAL OSA {spec.display_name} Container"
 LABEL org.opencontainers.image.description="Standalone {spec.display_name} pipeline container with baked IC calibration"
-LABEL org.opencontainers.image.calibration_label="{cal_label}"
+LABEL {CALIBRATION_LABEL}="{cal_label}"
 LABEL org.opencontainers.image.calibration_profile="{profile_name}"
+LABEL org.opencontainers.image.calibration_digest="{f"sha256:{digest}" if digest else ""}"
 
 # Setup internal calibration and data mounts
-ENV CURRENT_IC=/opt/osa/caldb
+ENV CURRENT_IC={BAKED_CALDB}
 ENV REP_BASE_PROD=/data
-ENV ISDC_REF_CAT=/opt/osa/caldb/{spec.default_ref_cat}
+ENV ISDC_REF_CAT={BAKED_CALDB}/{spec.default_ref_cat}
 ENV ISDC_ENV=/opt/osa
 ENV OSA_DIR=/opt/osa
 
 # Create target directories
-RUN mkdir -p /opt/osa/caldb/ic /opt/osa/caldb/idx/ic /opt/osa/caldb/cat /data/scw /data/obs /data/work /scratch
+RUN mkdir -p {BAKED_CALDB}/ic {BAKED_CALDB}/idx/ic {BAKED_CALDB}/cat /data/scw /data/obs /data/work /scratch
 
 # Copy baked instrument calibration tree
-COPY ic/ /opt/osa/caldb/ic/
-COPY idx/ /opt/osa/caldb/idx/
-COPY cat/ /opt/osa/caldb/cat/
+COPY ic/ {BAKED_CALDB}/ic/
+COPY idx/ {BAKED_CALDB}/idx/
+COPY cat/ {BAKED_CALDB}/cat/
 
 # Default working directory
 WORKDIR /data
@@ -275,12 +255,14 @@ def construct_image_tags(
 
     # Content digest tag if available
     if digest:
-        tags.append(f"{registry_prefix}:{tag_version}-ic-{digest}-{target_arch}-{instrument}")
+        tags.append(f"{registry_prefix}:{tag_version}-ic-{digest[:12]}-{target_arch}-{instrument}")
 
     # Explicit build date tag if requested
     if date_tag:
         dt_str = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d")
-        tags.append(f"{registry_prefix}:{tag_version}-{clean_cal}-{target_arch}-{instrument}-{dt_str}")
+        tags.append(
+            f"{registry_prefix}:{tag_version}-{clean_cal}-{target_arch}-{instrument}-{dt_str}"
+        )
 
     return tags
 
@@ -311,9 +293,7 @@ def build_and_package_instrument(
 
     # Select base image
     base_image = (
-        "cadarn/osa:11-native-arm64"
-        if target_arch == "arm64"
-        else "cadarn/osa:11-modern-amd64"
+        "cadarn/osa:11-native-arm64" if target_arch == "arm64" else "cadarn/osa:11-modern-amd64"
     )
 
     # Determine calibration label
@@ -324,7 +304,11 @@ def build_and_package_instrument(
     else:
         cal_label = profile
 
-    stage_base = (output_dir or Path(f"/tmp/integral_pkg_{inst_key}_{cal_label}")).resolve()
+    # Always a new folder: files left by an earlier build must not end up in the image.
+    temporary = output_dir is None
+    stage_base = (
+        output_dir or Path(tempfile.mkdtemp(prefix=f"integral_pkg_{inst_key}_"))
+    ).resolve()
 
     console.print(
         Panel(
@@ -339,18 +323,22 @@ def build_and_package_instrument(
 
     # 1. Stage Calibration Tree
     console.print("[dim]Staging required calibration files, master indices, and catalogs...[/dim]")
-    counts = stage_instrument_calibration_tree(
-        instrument=inst_key,
-        target_stage_dir=stage_base,
-        profile_name=profile,
-    )
+    try:
+        counts = stage_instrument_calibration_tree(
+            instrument=inst_key,
+            target_stage_dir=stage_base,
+            profile_name=profile,
+        )
+    except Exception:
+        if temporary:  # it can hold many gigabytes
+            shutil.rmtree(stage_base, ignore_errors=True)
+        raise
     console.print(
         f"[green]✓ Staged {counts['ic_files']} IC files, {counts['idx_files']} index files, {counts['cat_files']} catalog files.[/green]"
     )
 
-    digest = compute_stage_content_digest(stage_base) if include_digest else None
-    if digest:
-        console.print(f"[dim]• Calibration Content Digest: [cyan]{digest}[/cyan][/dim]")
+    digest = compute_stage_content_digest(stage_base)
+    console.print(f"[dim]• Calibration content SHA-256: [cyan]{digest}[/cyan][/dim]")
 
     build_tags = construct_image_tags(
         instrument=inst_key,
@@ -359,7 +347,7 @@ def build_and_package_instrument(
         target_arch=target_arch,
         tag_version=version,
         date_tag=date_tag,
-        digest=digest,
+        digest=digest if include_digest else None,
     )
 
     # 2. Write Dockerfile
@@ -369,6 +357,7 @@ def build_and_package_instrument(
         base_image=base_image,
         cal_label=cal_label,
         profile_name=profile,
+        digest=digest,
     )
     with open(dockerfile_path, "w") as df:
         df.write(df_content)
@@ -383,12 +372,18 @@ def build_and_package_instrument(
     cmd.append(str(stage_base))
 
     if dry_run:
-        console.print("\n[yellow]--dry-run enabled: skipping docker build. Command would be:[/yellow]")
+        console.print(
+            "\n[yellow]--dry-run enabled: skipping docker build. Command would be:[/yellow]"
+        )
         console.print(f"[bold cyan]{' '.join(cmd)}[/bold cyan]\n")
     else:
         console.print(f"\n[bold blue]Executing: {' '.join(cmd)}[/bold blue]")
         subprocess.run(cmd, check=True)
-        console.print(f"[bold green]✓ Successfully built image tags: {', '.join(build_tags)}[/bold green]")
+        if temporary:
+            shutil.rmtree(stage_base)
+        console.print(
+            f"[bold green]✓ Successfully built image tags: {', '.join(build_tags)}[/bold green]"
+        )
 
     # 4. Push Commands / Execution
     push_cmds = [f"docker push {t}" for t in build_tags]

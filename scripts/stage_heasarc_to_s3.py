@@ -77,7 +77,7 @@ def sync_file_to_s3(s3_client, bucket: str, s3_key: str, src_url: str) -> bool:
 @app.command()
 def stage(
     bucket: str = typer.Option(
-        "your-bucket-name", "--bucket", "-b", help="Target S3 bucket name"
+        ..., "--bucket", "-b", envvar="INTEGRAL_S3_BUCKET", help="Target S3 bucket name"
     ),
     region: str = typer.Option("us-east-1", "--region", help="AWS Region"),
     max_workers: int = typer.Option(16, "--workers", "-w", help="Concurrent download threads"),

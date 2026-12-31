@@ -1,6 +1,9 @@
 from pathlib import Path
 
 # The 12th digit of a ScW ID (RRRRPPPPSSSF) is the window type flag.
+# OSA sets the SW_TYPE keyword from it (make_swg_lib/c_make_swg_lib.cpp: SCW_FLAG, swTypeNames).
+# OSA calls type 2 OTHER. The digits SSS count subdivisions, so a long pointing continues as
+# ...0020, ...0030 and so on.
 SCW_TYPE_FLAGS: dict[str, str] = {"pointing": "0", "slew": "1", "engineering": "2"}
 _SCW_TYPE_NAMES = {flag: name for name, flag in SCW_TYPE_FLAGS.items()}
 
@@ -36,16 +39,11 @@ def filter_scws_by_type(scw_ids: list[str], rev_id: str, types: tuple[str, ...])
 
 
 def filter_pointing_scws(scw_ids: list[str], rev_id: str) -> list[str]:
-    """Select every pointing ScW (type flag 0) of a revolution, falling back to all IDs.
+    """Select every pointing ScW of a revolution, including later subdivisions of a pointing.
 
-    A ScW ID is RRRRPPPPSSSF: pointings have F=0, slews F=1 and engineering windows F=2. All
-    subdivisions (SSS) of a pointing are kept. When a revolution has no pointing ScWs at all,
-    fall back to every ID.
+    A revolution without pointings gives an empty list. Slews are never used in their place.
     """
-    pointing = filter_scws_by_type(scw_ids, rev_id, ("pointing",))
-    if pointing:
-        return pointing
-    return sorted(s for s in scw_ids if len(s) >= 12)
+    return filter_scws_by_type(scw_ids, rev_id, ("pointing",))
 
 
 def validate_scws_have_data(
@@ -74,7 +72,7 @@ def validate_scws_have_data(
         "JEMX1": "jmx1_events.fits",
         "JEMX2": "jmx2_events.fits",
         "OMC": "omc_shots.fits",
-        "SPI": "spi_raw.fits",
+        "SPI": "spi_oper.fits",
     }
 
     scw_base = archive_base / "scw"

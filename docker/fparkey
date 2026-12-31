@@ -1,0 +1,12 @@
+#!/bin/bash
+# OSA renames FITS extensions with "fparkey keyword=K fitsfile=F value=V". fparkey is not in the
+# HEASoft parts we build, so do the same with fthedit.
+for arg in "$@"; do
+    case "$arg" in
+        keyword=*) keyword=${arg#*=} ;;
+        fitsfile=*) file=${arg#*=} ;;
+        value=*) value=${arg#*=} ;;
+        *) echo "fparkey: unsupported argument $arg" >&2; exit 1 ;;
+    esac
+done
+exec "$(dirname "$0")/fthedit" "infile=$file" "keyword=$keyword" operation=add "value=$value"

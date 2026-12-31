@@ -1,0 +1,39 @@
+site_name: integral-osa-modern
+site_description: Native ARM64 build of the INTEGRAL OSA 11.2 pipeline and a command line tool to run it
+repo_url: https://github.com/Cadarn/integral-osa-modern
+repo_name: Cadarn/integral-osa-modern
+edit_uri: ""
+theme:
+  name: material
+  # Use the reader's own fonts instead of loading them from Google.
+  font: false
+  features:
+    - navigation.sections
+    - content.code.copy
+exclude_docs: |
+  internal/
+validation:
+  links:
+    anchors: warn
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight
+  - pymdownx.superfences
+nav:
+  - Home: index.md
+  - Install: install.md
+  - Quick start: quickstart.md
+  - Downloading data: data_download_quickstart.md
+  - Tutorials:
+      - IBIS: tutorials/ibis.md
+      - JEM-X: tutorials/jemx.md
+      - OMC: tutorials/omc.md
+      - SPI: tutorials/spi.md
+  - Calibration: calibration.md
+  - Differences from standard OSA: differences_from_osa.md
+  - Reproducing the paper: reproducing_the_paper.md
+  - Command reference: command_reference.md
