@@ -510,7 +510,8 @@ def clean_ic_master_file(dest_base: Path):
                 f"{': ' + ', '.join(removed[:5]) if removed else ''}"
                 f"{', ...' if len(removed) > 5 else ''}.\n"
                 f"The untouched original is {backup}. "
-                "Undo with `integral cal restore-master`."
+                "Undo with `integral cal restore-master`.",
+                soft_wrap=True,  # keep the paths in one piece, so they can be copied
             )
         # Instruments that are left out were reported above, so only check the listed indexes.
         versions = {
