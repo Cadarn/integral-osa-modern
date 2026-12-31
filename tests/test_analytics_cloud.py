@@ -7,7 +7,10 @@ import numpy as np
 import pytest
 from astropy.io import fits
 
+from integral.analytics import stages
 from integral.analytics.cloud import CLOUD_DIR, load_cloud, mosaics_equal, observation, ratio
+from integral.analytics.paper import Analysis, _processor_stage_macros, _processor_stage_table
+from integral.analytics.runs import Settings
 from integral.analytics.scaling import Scaling
 
 
@@ -86,3 +89,21 @@ def test_a_mosaic_without_images_is_an_error(tmp_path: Path) -> None:
     fits.HDUList([fits.PrimaryHDU()]).writeto(tmp_path / "isgri_mosa_ima.fits")
     with pytest.raises(ValueError, match="no mosaic images"):
         mosaics_equal(tmp_path, tmp_path)
+
+
+def test_stage_table_separates_driver_time_on_each_processor() -> None:
+    def times(driver: float) -> dict[str, list[float]]:
+        filled = {name: [1.0, 3.0] for name in stages.stage_names("ibis")}
+        return {**filled, stages.DRIVERS: [driver, driver]}
+
+    analysis = Analysis(Settings(Path(), Path()), [], [], {}, Scaling())
+    analysis.scaling_stages = {(25, "arm64"): times(10), (10, "arm64"): times(99)}
+    analysis.cloud_stages = {("intel", "x86"): times(30)}
+    table = _processor_stage_table(analysis)
+    assert "Driver tasks (own time) & 10 & 30" in table
+    assert "99" not in table
+    others = len(stages.stage_names("ibis")) - 1
+    assert f"Total & {10 + 2 * others} & {30 + 2 * others}" in table
+    macros = _processor_stage_macros(analysis)
+    assert macros["StageIntelRebuildDriverSeconds"] == "30"
+    assert macros["StageAppleArmToolSeconds"] == str(2 * others)
