@@ -45,3 +45,8 @@ __marimo__/
 paper_output/
 # Built documentation
 site/
+
+# Local account settings (see .env.example)
+.env
+.env.*
+!.env.example

@@ -78,8 +78,9 @@ The codebase follows the modern Python `src-layout` centered in `src/integral/` 
   retries live in `http.py`.
 - `calibration.py` — declarative calibration profiles (`CalibrationProfile`, `CalibrationRule`)
   and index filtering engine for historical re-play and modern baselines.
-- `scw.py` — `filter_pointing_scws()`, the pointing-ScW-selection convention (12th digit `0`; `1` is a slew and
-  `2` is other) shared between local and remote resolution.
+- `scw.py` — the ScW type convention (last ID digit: `0` pointing, `1` slew, `2` engineering):
+  `filter_pointing_scws()` (every pointing, never another type) shared between local and remote
+  resolution, plus `filter_scws_by_type()` / `parse_scw_types()` behind `--scw-types`.
 - `batch.py` — partitions Science Window lists into fixed-size JSON batch manifests for distributed
   cloud and Kubernetes batch worker execution.
 
@@ -158,6 +159,12 @@ uses a calibration path and alias that do not exist.
 batch manifests for parallel workers. `k8s/job-template.yaml` defines the Kubernetes Job that runs
 `Dockerfile.batch` workers against those batches, reading `REP_BASE_PROD`/`CURRENT_IC` from env
 and S3/GCS buckets for data. `pipeline/runner_scw.sh` is the in-container batch entrypoint.
+
+## AWS settings
+
+Never write an account number, bucket name, subnet ID or instance profile into a tracked file. The scripts read
+them from the environment (`scripts/aws_settings.py`). Real values belong in `.env`, which Git ignores;
+`.env.example` lists the names.
 
 ## Key environment variables
 

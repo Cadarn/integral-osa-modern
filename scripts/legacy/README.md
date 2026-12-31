@@ -11,5 +11,9 @@ only.
 - `setup_local_env.sh` — a bash directory-layout initialiser superseded by `integral data init`
   (`src/integral_cli/data_mgr.py`).
 
+- `compile_full_matrix.py` — a table of early timings. It compares OSA 11.2 on ARM64 with OSA 11.0 on x86_64, and
+  its power figures are guesses. Do not quote its numbers. The matched timings come from
+  `notebooks/osa_analytics.py`.
+
 If you need the current, actively-used equivalents, use the `integral` CLI (see the "Commands"
 section of `CLAUDE.md`).

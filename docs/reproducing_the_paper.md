@@ -1,9 +1,8 @@
 # Reproducing the paper
 
-!!! warning "Results pending"
-    The timing and agreement figures are being measured again. Our earlier comparison was not fair: its ARM64
-    build was OSA 11.2, but its x86_64 image was OSA 11.0. **Do not quote figures from old versions of this
-    repository.**
+!!! warning "Old figures"
+    Do not quote figures from versions of this repository before 2027. That comparison was not fair: its ARM64 build
+    was OSA 11.2, but its x86_64 image was OSA 11.0.
 
 ## What is compared
 
@@ -19,10 +18,11 @@ All three variants are OSA 11.2:
 
 | Measurement | Result |
 | --- | --- |
-| Run time, native ARM64 against x86_64 | *Placeholder: awaiting matched OSA 11.2 runs* |
-| Agreement of fluxes and significances | *Placeholder: awaiting matched OSA 11.2 runs* |
-| Agreement with ISDC's binaries | *Placeholder: awaiting matched OSA 11.2 runs* |
-| Cloud cost and energy | *Placeholder: awaiting matched OSA 11.2 runs* |
+| Run time on an Apple M4 Pro, ISDC's image against native ARM64 | 1.96 to 2.90 times as long, depending on the instrument |
+| Run time of 100 IBIS windows on cloud servers | Graviton4 takes 1.66 times as long as Intel and 1.20 times as long as AMD |
+| Largest flux difference between ARM64 and ISDC's image | 0.014 of the statistical error for four windows, 0.073 for 100 |
+| Same build on different processors | IBIS mosaics have identical bits in 12 of 12 comparisons |
+| Energy for 10 IBIS windows on an Apple M4 Pro | 60% less with native ARM64 than with ISDC's translated image |
 
 ## Steps
 
@@ -84,7 +84,18 @@ uv run python scripts/run_phase_b_benchmark.py --sizes 10,25,full --repeats 3 \
 
 Results go in `benchmark_runs/osa11.2/`. Do not run anything else heavy at the same time.
 
-### 5. Compare two runs
+### 5. Run the timings on AWS (optional)
+
+This costs money. Copy `.env.example` to `.env`, fill in your own bucket and instance profile, then:
+
+```bash
+set -a; source .env; set +a
+uv run python scripts/aws_timing/launch.py --group small --sizes 10,25 --repeats 3 --dry-run
+```
+
+Remove `--dry-run` to start the machines. They stop themselves when they finish.
+
+### 6. Compare two runs
 
 ```bash
 uv run integral validate <reference-run> <test-run>

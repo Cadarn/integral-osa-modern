@@ -322,9 +322,10 @@ $ integral data download revolution [OPTIONS] {rev}
 
 **Options**:
 
-* `-n, --count <int>`: Fetch only the first N pointing ScWs of each revolution (default: every pointing ScW)
-* `--from <str>`: Explicit range start (12-digit ScW ID, inclusive) - overrides --count and includes non-pointing ScWs
+* `-n, --count <int>`: Fetch only the first N selected ScWs of each revolution (default: all of them)
+* `--from <str>`: Explicit range start (12-digit ScW ID, inclusive) - overrides --count and --scw-types (every ScW in range)
 * `--to <str>`: Explicit range end (12-digit ScW ID, inclusive)
+* `--scw-types <str>`: Comma-separated ScW types to fetch: pointing, slew, engineering, or 'all'  [default: pointing]
 * `--science-only`: Skip catalogs/IC/aux, fetch only Science Window data
 * `--calib-only`: Skip Science Window data, only ensure catalogs/IC/aux are present
 * `--instruments <str>`: Comma-separated IC instruments (ibis, jmx1, jmx2, omc, spi, sc, irem, or 'all'); default: the configured default_instrument + sc + irem

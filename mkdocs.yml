@@ -27,6 +27,7 @@ nav:
   - Home: index.md
   - Install: install.md
   - Quick start: quickstart.md
+  - Downloading data: data_download_quickstart.md
   - Tutorials:
       - IBIS: tutorials/ibis.md
       - JEM-X: tutorials/jemx.md

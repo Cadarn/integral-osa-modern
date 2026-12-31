@@ -1,19 +1,49 @@
 from pathlib import Path
 
+# The 12th digit of a ScW ID (RRRRPPPPSSSF) is the window type flag.
+# OSA sets the SW_TYPE keyword from it (make_swg_lib/c_make_swg_lib.cpp: SCW_FLAG, swTypeNames).
+# OSA calls type 2 OTHER. The digits SSS count subdivisions, so a long pointing continues as
+# ...0020, ...0030 and so on.
+SCW_TYPE_FLAGS: dict[str, str] = {"pointing": "0", "slew": "1", "engineering": "2"}
+_SCW_TYPE_NAMES = {flag: name for name, flag in SCW_TYPE_FLAGS.items()}
+
 
 def scw_type(scw_id: str) -> str:
-    """Return POINTING, SLEW or OTHER for a 12-digit Science Window ID.
+    """Name the type of a ScW ('pointing', 'slew', 'engineering') from its ID, else 'unknown'."""
+    return _SCW_TYPE_NAMES.get(scw_id[11:12], "unknown")
 
-    The last digit is the type flag: 0 pointing, 1 slew, 2 other. This is how OSA itself sets the
-    SW_TYPE keyword (make_swg_lib/c_make_swg_lib.cpp: SCW_FLAG = 11, swTypeNames). The digits before
-    it count subdivisions, so a long pointing continues as ...0020, ...0030 and so on.
+
+def parse_scw_types(spec: str) -> tuple[str, ...]:
+    """Parse a comma-separated ScW type list ('pointing,slew', or 'all') into type names.
+
+    Raises ValueError on an empty spec or an unknown type name.
     """
-    return {"0": "POINTING", "1": "SLEW"}.get(scw_id[11:12], "OTHER")
+    names = [part.strip().lower() for part in spec.split(",") if part.strip()]
+    if not names:
+        raise ValueError("no ScW types given")
+    if "all" in names:
+        return tuple(SCW_TYPE_FLAGS)
+    unknown = sorted(set(names) - set(SCW_TYPE_FLAGS))
+    if unknown:
+        raise ValueError(
+            f"unknown ScW type(s): {', '.join(unknown)} "
+            f"(choose from {', '.join(SCW_TYPE_FLAGS)}, or 'all')"
+        )
+    return tuple(name for name in SCW_TYPE_FLAGS if name in names)
+
+
+def filter_scws_by_type(scw_ids: list[str], rev_id: str, types: tuple[str, ...]) -> list[str]:
+    """Select a revolution's ScWs of the given types (see SCW_TYPE_FLAGS), sorted by ID."""
+    flags = {SCW_TYPE_FLAGS[t] for t in types}
+    return sorted(s for s in scw_ids if len(s) == 12 and s.startswith(rev_id) and s[11] in flags)
 
 
 def filter_pointing_scws(scw_ids: list[str], rev_id: str) -> list[str]:
-    """Select every pointing ScW of a revolution, including later subdivisions of a pointing."""
-    return sorted(s for s in scw_ids if s.startswith(rev_id) and scw_type(s) == "POINTING")
+    """Select every pointing ScW of a revolution, including later subdivisions of a pointing.
+
+    A revolution without pointings gives an empty list. Slews are never used in their place.
+    """
+    return filter_scws_by_type(scw_ids, rev_id, ("pointing",))
 
 
 def validate_scws_have_data(

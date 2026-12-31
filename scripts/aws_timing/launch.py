@@ -30,13 +30,15 @@ AMI = "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-"
 
 
 def main(
-    bucket: str = typer.Option(..., help="S3 bucket with the input files"),
+    bucket: str = typer.Option(
+        ..., envvar="INTEGRAL_S3_BUCKET", help="S3 bucket with the input files"
+    ),
     group: str = typer.Option(..., help="Name for this set of runs, such as 'small'"),
     sizes: str = typer.Option(..., help="Science window counts, such as '10,25'"),
     repeats: int = typer.Option(..., min=1),
     max_minutes: int = typer.Option(300, help="Shut down after this time, whatever happens"),
     only: str = typer.Option("", help="Comma-separated job names to start; all by default"),
-    profile: str = typer.Option("IntegralCloudBenchmarkProfile", help="IAM instance profile"),
+    profile: str = typer.Option(..., envvar="INTEGRAL_IAM_PROFILE", help="IAM instance profile"),
     dry_run: bool = typer.Option(False, help="Print the jobs without starting them"),
 ) -> None:
     ec2 = boto3.client("ec2", REGION, config=Config(retries={"total_max_attempts": 1}))

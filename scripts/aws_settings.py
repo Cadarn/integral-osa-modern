@@ -1,5 +1,7 @@
 """AWS account settings for the cloud scripts, read from environment variables.
 
+Copy .env.example to .env, fill it in and load it with `set -a; source .env; set +a`. Git ignores .env.
+
 INTEGRAL_S3_BUCKET     bucket holding staged data and benchmark results
 INTEGRAL_SUBNET_ID     subnet for launched instances (unset: the default VPC subnet)
 INTEGRAL_IAM_PROFILE   instance profile that can read and write the bucket

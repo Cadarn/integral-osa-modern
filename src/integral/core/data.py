@@ -53,7 +53,7 @@ from integral.core.isla import (
     isla_list_scws,
 )
 from integral.core.s3 import NASA_HEASARC_S3_BASE, is_s3_url, s3_list, s3_uri_to_https
-from integral.core.scw import filter_pointing_scws
+from integral.core.scw import filter_scws_by_type, parse_scw_types
 from integral.core.transfer_stats import TransferStats, active, record_file
 
 console = Console()
@@ -1258,15 +1258,20 @@ def download_revolution(
         None,
         "--count",
         "-n",
-        help="Fetch only the first N pointing ScWs of each revolution (default: every pointing ScW)",
+        help="Fetch only the first N selected ScWs of each revolution (default: all of them)",
     ),
     id_from: str | None = typer.Option(
         None,
         "--from",
-        help="Explicit range start (12-digit ScW ID, inclusive) - overrides --count and includes non-pointing ScWs",
+        help="Explicit range start (12-digit ScW ID, inclusive) - overrides --count and --scw-types (every ScW in range)",
     ),
     id_to: str | None = typer.Option(
         None, "--to", help="Explicit range end (12-digit ScW ID, inclusive)"
+    ),
+    scw_types: str = typer.Option(
+        "pointing",
+        "--scw-types",
+        help="Comma-separated ScW types to fetch: pointing, slew, engineering, or 'all'",
     ),
     science_only: bool = typer.Option(False, "--science-only", help=_SCOPE_HELP["science_only"]),
     calib_only: bool = typer.Option(False, "--calib-only", help=_SCOPE_HELP["calib_only"]),
@@ -1284,6 +1289,7 @@ def download_revolution(
     _validate_scope_flags(science_only, calib_only)
     try:
         rev_ids = parse_revolutions(rev)
+        types = parse_scw_types(scw_types)
     except ValueError as e:
         console.print(f"[bold red]Error: {e}[/bold red]")
         raise typer.Exit(code=1) from None
@@ -1306,7 +1312,8 @@ def download_revolution(
                 f"{_source_lines(source)}"
                 f"• Instruments:    [cyan]{', '.join(resolved_insts)}[/cyan]\n"
                 f"• Full IC Trees:  [cyan]{'Enabled (multi-GB)' if ic_trees else 'Minimal (indexes, rev context, reference data)'}[/cyan]\n"
-                f"• Pointing Limit: [cyan]{count if count else 'All pointing Science Windows'}[/cyan]\n"
+                f"• ScW Types:      [cyan]{'every ScW in --from/--to range' if id_from or id_to else ', '.join(types)}[/cyan]\n"
+                f"• ScW Limit:      [cyan]{count if count else 'All selected Science Windows'}[/cyan]\n"
                 f"• Destination:    [cyan]{config.rep_base_prod}[/cyan]",
                 title="Download Confirmation",
             )
@@ -1337,7 +1344,7 @@ def download_revolution(
                 lo, hi = id_from or min(all_ids), id_to or max(all_ids)
                 scw_ids += sorted(s for s in all_ids if lo <= s <= hi)
             else:
-                picked = filter_pointing_scws(all_ids, rev_id)
+                picked = filter_scws_by_type(all_ids, rev_id, types)
                 scw_ids += picked[:count] if count else picked
         if not scw_ids:
             console.print(
